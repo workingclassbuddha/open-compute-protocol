@@ -393,7 +393,12 @@ OCP is already past "protocol sketch" stage. If it keeps going in this direction
 
 ---
 
-## Related
+## Releases and related projects
+
+The documented source version is v0.1.6. The [GitHub releases page](https://github.com/workingclassbuddha/open-compute-protocol/releases) contains the published v0.1.4 Desktop Alpha RC; consult the source release notes for later changes. A documented source version is not necessarily a published downloadable release.
+
+Independent companion projects: [Constraint Net](https://github.com/workingclassbuddha/constraint-net) for consent-gated actions, and [Hermes Relay](https://github.com/workingclassbuddha/hermes-relay-for-chrome) for browser continuity. Neither is an OCP dependency.
+
 
 - [Status](./docs/OCP_STATUS.md)
 - [v0.1.6 Release Notes](./docs/RELEASE_v0.1.6.md)
