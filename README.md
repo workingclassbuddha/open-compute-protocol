@@ -11,7 +11,7 @@
 **A sovereign, local-first compute fabric for trusted devices.**
 
 [![Tests](https://img.shields.io/badge/tests-189%20passing-00FF88?style=flat-square&labelColor=06090F)](./tests/test_sovereign_mesh.py)
-[![Release](https://img.shields.io/badge/release-v0.1.6-F6C177?style=flat-square&labelColor=06090F)](./README.md#current-status)
+[![Release](https://img.shields.io/badge/desktop%20alpha-v0.1.4-F6C177?style=flat-square&labelColor=06090F)](https://github.com/workingclassbuddha/open-compute-protocol/releases/tag/v0.1.4)
 [![Version](https://img.shields.io/badge/wire%20version-sovereign--mesh%2Fv1-00D4FF?style=flat-square&labelColor=06090F)](./docs/OCP_STATUS.md)
 [![Status](https://img.shields.io/badge/status-active%20development-C8A96E?style=flat-square&labelColor=06090F)](./docs/OCP_MASTER_PLAN.md)
 [![Protocol](https://img.shields.io/badge/protocol-OCP%20v0.1-7BC6FF?style=flat-square&labelColor=06090F)](./docs/OCP_STATUS.md)
@@ -202,7 +202,7 @@ For a fuller walkthrough, see [docs/QUICKSTART.md](./docs/QUICKSTART.md).
 
 ### Trustworthy Alpha Notes
 
-OCP v0.1.7 is a stabilization pass around packaging, security posture, protocol contract visibility, tests, and demo flow. It is still alpha and should not be treated as production-secure or protocol-stable.
+The v0.1.7 development series is a stabilization pass around packaging, security posture, protocol contract visibility, tests, and demo flow. It is still alpha and should not be treated as production-secure or protocol-stable.
 
 - [Security Model](./docs/SECURITY_MODEL.md)
 - [Operator Authorization](./docs/OPERATOR_AUTH.md)
@@ -337,7 +337,7 @@ Current baseline: **189 tests passing.**
 
 ## Current Status
 
-**Released in v0.1.6**
+**Changes documented for v0.1.6**
 
 - Protocol-first app hardening adds schemas for artifact replication auth, execution readiness, worker capacity, setup timeline events, and app/protocol status.
 - Native Mission Control adds a SwiftUI sidebar app with charts and a persisted `/mesh/app/history` API for app-status samples.
@@ -373,7 +373,7 @@ Current baseline: **189 tests passing.**
 ## Current Framing
 
 - `OCP v0.1` — protocol and spec draft
-- `v0.1.6` — current implementation release
+- `0.1.7.dev0` — development version declared in `pyproject.toml`
 - `Sovereign Mesh` — Python-first reference implementation
 - `sovereign-mesh/v1` — current wire version
 
@@ -395,7 +395,7 @@ OCP is already past "protocol sketch" stage. If it keeps going in this direction
 
 ## Releases and related projects
 
-The documented source version is v0.1.6. The [GitHub releases page](https://github.com/workingclassbuddha/open-compute-protocol/releases) contains the published v0.1.4 Desktop Alpha RC; consult the source release notes for later changes. A documented source version is not necessarily a published downloadable release.
+The default branch declares Python package version `0.1.7.dev0`. The latest published download is the [v0.1.4 Desktop Alpha RC](https://github.com/workingclassbuddha/open-compute-protocol/releases/tag/v0.1.4), an unsigned macOS archive. The v0.1.6 notes below document intervening source changes.
 
 Independent companion projects: [Constraint Net](https://github.com/workingclassbuddha/constraint-net) for consent-gated actions, and [Hermes Relay](https://github.com/workingclassbuddha/hermes-relay-for-chrome) for browser continuity. Neither is an OCP dependency.
 
