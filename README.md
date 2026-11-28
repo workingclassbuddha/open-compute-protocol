@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./assets/ocp-hero.png" alt="Open Compute Protocol" width="100%" />
+  <img src="./assets/ocp-github-cover.png" alt="Open Compute Protocol Jobs screen at desktop and phone widths" width="100%" />
 </p>
 
 <br/>
@@ -8,9 +8,9 @@
 
 # Open Compute Protocol
 
-**A sovereign, local-first compute fabric for trusted devices.**
+**Run and track jobs across devices you already own.**
 
-[![Tests](https://img.shields.io/badge/tests-189%20passing-00FF88?style=flat-square&labelColor=06090F)](./tests/test_sovereign_mesh.py)
+[![Tests](https://img.shields.io/badge/tests-190%20passing-00FF88?style=flat-square&labelColor=06090F)](./tests/test_sovereign_mesh.py)
 [![Release](https://img.shields.io/badge/desktop%20alpha-v0.1.4-F6C177?style=flat-square&labelColor=06090F)](https://github.com/workingclassbuddha/open-compute-protocol/releases/tag/v0.1.4)
 [![Version](https://img.shields.io/badge/wire%20version-sovereign--mesh%2Fv1-00D4FF?style=flat-square&labelColor=06090F)](./docs/OCP_STATUS.md)
 [![Status](https://img.shields.io/badge/status-active%20development-C8A96E?style=flat-square&labelColor=06090F)](./docs/OCP_MASTER_PLAN.md)
@@ -21,7 +21,9 @@
 
 <br/>
 
-OCP is the layer that lets laptops, desktops, servers, GPU boxes, relays, and phones begin acting like **one practical distributed machine** without pretending to be one literal operating system.
+The Open Compute Protocol is an open-source alpha for running jobs on a trusted set of devices you control. Its Jobs screen lets you run a task in your current browser, send a supported task to another browser, or let OCP pick an eligible worker.
+
+[Quick start](#quick-start) · [Browser jobs](#browser-jobs) · [Security model](./docs/SECURITY_MODEL.md)
 
 <br/>
 
@@ -48,9 +50,7 @@ A governed mesh of your own devices and trusted peers, where computation can mov
 
 ## What It Does
 
-When your workstation strains, the mesh notices. A helper laptop or GPU node is enlisted. The right workload shards move. Artifacts and checkpoints stay coherent. You remain in control from any device.
-
-That is the difference between *scripts on a few boxes* and a real compute protocol.
+OCP records job placement, queue state, and results. A node can run worker jobs and expose an operator console to another device. The reference implementation also includes peer identity, artifact replication, and recovery primitives for trusted nodes.
 
 <br/>
 
@@ -131,7 +131,7 @@ Some devices are powerful. Some are private. Some are fragile. Some are approval
 | `server_control_page.py` | Extracted control-deck renderer for the advanced operator surface |
 | `server_http_handlers.py` | Grouped HTTP route handlers so `server.py` stays a thin transport host |
 | `docs/` | Protocol notes, status, and roadmap |
-| `tests/test_sovereign_mesh.py` | Regression suite — 189 tests |
+| `tests/test_sovereign_mesh.py` | Regression suite |
 
 **Key runtime concepts:**
 
@@ -214,7 +214,19 @@ The v0.1.7 development series is a stabilization pass around packaging, security
 
 ## OCP App
 
-OCP ships a built-in one-app surface at `GET /` and `GET /app`. It is designed for phone browsers and can be added to the home screen as a local-first operator app.
+OCP serves its Jobs screen at `/` and `/app`. The page shows coordinator connectivity, worker job details, and a collapsible mesh diagnostics section.
+
+### Browser jobs
+
+| Where it runs | What you can try |
+| --- | --- |
+| **This device** | Open `/device` and run a sample or calculate a SHA-256 checksum for a file up to 64 MiB. The browser processes the file locally after the page loads. |
+| **Another device** | Open `/device/dispatch` on the receiver, select **Start Receiving**, and share its link. Open that link on the sender to queue a text checksum (up to 16 KiB UTF-8). The coordinator carries the text and result, and the receiving browser performs the checksum. |
+| **OCP worker** | Choose **Run on Best Device** to schedule a shell proof. Start the local node with `python3 server.py --host 127.0.0.1 --run-default-worker` to let its default worker process queued jobs. |
+
+Localhost supports the same-device demo. Use HTTPS on a trusted network to try the browser receiver from another device, and keep the receiver tab visible while it works. For a network-reachable node, configure operator authorization and supply the credential through the authorized browser link. The browser dispatch lane currently supports the bounded checksum job. See [operator authorization](./docs/OPERATOR_AUTH.md) and the [security model](./docs/SECURITY_MODEL.md).
+
+### Desktop launchers
 
 Mac beta desktop launcher:
 
@@ -272,8 +284,7 @@ When Mesh Mode is started from the desktop launcher, copied phone links include 
 
 Inside the app:
 
-- `Today` shows mesh strength, Autonomic Mesh status, latest proof, proof timeline, next actions, and a phone link/QR
-- `Today` can ask the scheduler to choose the best device and can operator-mediate proof-artifact replication without storing remote tokens
+- **Jobs** opens the three execution paths. Expand **Mesh status and diagnostics** for the mesh proof timeline, route health, phone link, and proof-artifact replication controls.
 - The native Mac app adds Mission Control pages for overview charts, guided setup, route topology, route health, execution readiness, artifact sync, protocol links, and settings
 - `Setup` embeds the easy setup flow from `GET /easy`
 - `Control` embeds the advanced control deck from `GET /control`
@@ -309,17 +320,7 @@ python3 scripts/seed_control_demo.py --base-url http://HOST_IP:8421
 
 ## Visual Identity
 
-This repo includes branded OCP graphics directly in source:
-
-- `assets/ocp-hero.svg`
-- `assets/ocp-architecture.svg`
-
-These are meant to give the project a clearer identity as:
-
-- a protocol
-- a mesh
-- a mission-oriented control layer
-- a sovereign alternative to anonymous cloud orchestration
+The [GitHub cover](./assets/ocp-github-cover.png) shows the Jobs screen in desktop and phone-width browsers. The [architecture diagram](./assets/ocp-architecture.svg) describes the protocol layers.
 
 ---
 
@@ -331,7 +332,7 @@ python3 -m unittest tests.test_sovereign_mesh
 python3 server.py --help
 ```
 
-Current baseline: **189 tests passing.**
+The full Python regression suite passed **190 tests** for the browser-dispatch and Jobs-screen update.
 
 ---
 
@@ -345,7 +346,7 @@ Current baseline: **189 tests passing.**
 - `/mesh/app/status` now exposes protocol, execution-readiness, artifact-sync, and timeline projections so the app and launcher can explain the mesh without scraping UI state.
 - Full laptop/workstation nodes started through the easy script or desktop launcher can auto-advertise a default worker so scheduler demos work out of the box.
 - Autonomic Mesh alpha adds route health, one-button activation, proof repair, helper-safe enlistment, and app-visible summaries.
-- Desktop Alpha RC adds a Mac beta launcher, unsigned `.app` bundle builder, and a polished `/app` Today surface backed by `GET /mesh/app/status`.
+- Desktop Alpha RC adds a Mac beta launcher, unsigned `.app` bundle builder, and a browser console backed by `GET /mesh/app/status`.
 - LAN operator hardening now requires signed peer traffic or operator-token authenticated raw mesh mutations from non-loopback clients.
 - Private artifact content fetches now require operator auth unless the artifact policy is public.
 - Runtime execution now defaults to explicit environment inheritance, with `inherit_env_allowlist` for deliberate host env pass-through.
@@ -395,7 +396,7 @@ OCP is already past "protocol sketch" stage. If it keeps going in this direction
 
 ## Releases and related projects
 
-The default branch declares Python package version `0.1.7.dev0`. The latest published download is the [v0.1.4 Desktop Alpha RC](https://github.com/workingclassbuddha/open-compute-protocol/releases/tag/v0.1.4), an unsigned macOS archive. The v0.1.6 notes below document intervening source changes.
+The default branch declares Python package version `0.1.7.dev0`. The latest published download is the [v0.1.4 Desktop Alpha RC](https://github.com/workingclassbuddha/open-compute-protocol/releases/tag/v0.1.4), an unsigned macOS archive. The Jobs screen and browser dispatch described above are available from the current source checkout. The v0.1.6 notes document earlier source changes.
 
 Independent companion projects: [Constraint Net](https://github.com/workingclassbuddha/constraint-net) for consent-gated actions, and [Hermes Relay](https://github.com/workingclassbuddha/hermes-relay-for-chrome) for browser continuity. Neither is an OCP dependency.
 
