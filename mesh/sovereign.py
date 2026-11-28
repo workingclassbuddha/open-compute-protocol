@@ -4910,6 +4910,8 @@ class SovereignMesh:
             "docker.container": {"docker"},
             "wasm.component": {"wasm"},
             "browser.sha256": {"browser.sha256"},
+            "ai.vector_rank": {"ai.vector_rank"},
+            "automation.inbox_sha256": {"automation.inbox_sha256"},
         }.get(kind, set())
         capabilities = sorted(needs | default_caps)
         normalized_requirements = {
@@ -5121,7 +5123,7 @@ class SovereignMesh:
         }
 
     def _job_dispatch_mode(self, kind: str, job_body: dict) -> str:
-        if kind == "browser.sha256":
+        if kind in {"browser.sha256", "ai.vector_rank", "automation.inbox_sha256"}:
             return "queued"
         metadata = self._normalize_job_metadata(job_body.get("metadata") or {})
         dispatch_mode = (
@@ -6034,9 +6036,9 @@ class SovereignMesh:
         required_worker = requirements.get("worker_id")
         if required_worker and required_worker != worker.get("id"):
             return False
+        if needed & {"browser.sha256", "ai.vector_rank", "automation.inbox_sha256"}:
+            return bool(required_worker) and needed.issubset(available)
         if "browser.sha256" in available:
-            return bool(required_worker) and needed == {"browser.sha256"}
-        if "browser.sha256" in needed:
             return False
         available.update(card["name"] for card in self.capability_cards() if card.get("available"))
         return needed.issubset(available)
@@ -6057,13 +6059,15 @@ class SovereignMesh:
                   AND mesh_queue_messages.status='queued'
                   AND mesh_queue_messages.available_at <= ?
                   AND mesh_jobs.status IN ('queued', 'retry_wait')
-                  AND ((? AND mesh_jobs.kind='browser.sha256'
+                  AND ((? AND mesh_jobs.kind IN ('browser.sha256', 'ai.vector_rank')
                            AND json_extract(mesh_jobs.requirements, '$.worker_id')=?)
-                       OR (NOT ? AND mesh_jobs.kind<>'browser.sha256'))
+                       OR (NOT ? AND mesh_jobs.kind NOT IN ('browser.sha256', 'ai.vector_rank', 'automation.inbox_sha256'))
+                       OR (NOT ? AND mesh_jobs.kind IN ('ai.vector_rank', 'automation.inbox_sha256')
+                           AND json_extract(mesh_jobs.requirements, '$.worker_id')=?))
                 ORDER BY mesh_queue_messages.available_at ASC, mesh_queue_messages.updated_at ASC
                 LIMIT ?
                 """,
-                (self.node_id, _utcnow(), browser_worker, worker_id, browser_worker, max(1, int(limit)) * 4),
+                (self.node_id, _utcnow(), browser_worker, worker_id, browser_worker, browser_worker, worker_id, max(1, int(limit)) * 4),
             ).fetchall()
         jobs = []
         for row in rows:
@@ -6106,7 +6110,7 @@ class SovereignMesh:
             ttl_seconds=ack_deadline_seconds,
             metadata={"worker_id": worker_id, "attempt_number": attempt_number},
         )
-        if job["kind"] == "browser.sha256":
+        if "browser.sha256" in worker["capabilities"]:
             executor_context = {"execution_runtime": "browser"}
         else:
             executor_context = {

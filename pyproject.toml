@@ -71,6 +71,7 @@ py-modules = [
   "server_control_page",
   "server_device_jobs",
   "server_http_handlers",
+  "server_inbox",
   "server_missions",
   "server_ops",
   "server_routes",

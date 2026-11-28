@@ -5190,6 +5190,95 @@ class SovereignMeshTests(unittest.TestCase):
         status = dispatch_browser_job(mesh, {"action": "status", "job_id": pending["job_id"]})
         self.assertEqual(status["status"], "cancelled")
 
+    def test_vector_jobs_route_to_a_ready_browser_or_a_compatible_host(self):
+        from server_browser_dispatch import dispatch_browser_job
+
+        mesh = self.make_stack("vector").mesh
+        mesh.register_worker(
+            worker_id="host",
+            capabilities=["shell", "ai.vector_rank"],
+            resources={"cpu": 8, "memory_mib": 8192},
+        )
+        receiver = dispatch_browser_job(mesh, {"action": "register", "logical_cpus": 4})
+        request = {
+            "action": "submit_vector",
+            "query": [1, 0, 0],
+            "candidates": [[0, 1, 0], [1, 0, 0], [0.6, 0.8, 0], [0, 0, 0]],
+        }
+        expected = [
+            {"index": 1, "score": 1},
+            {"index": 2, "score": 0.6},
+            {"index": 0, "score": 0},
+            {"index": 3, "score": 0},
+        ]
+        placed = dispatch_browser_job(mesh, request)
+        self.assertEqual(placed["runtime"], "browser")
+        self.assertEqual(placed["worker_id"], receiver["worker_id"])
+        self.assertEqual(mesh.claim_next_job("host", job_id=placed["job_id"])["reason"], "requirements_unmet")
+
+        claim = dispatch_browser_job(mesh, {"action": "receive", **receiver})
+        self.assertEqual(claim["kind"], "ai.vector_rank")
+        completion = {"action": "finish", **receiver, "job_id": claim["job_id"], "attempt_id": claim["attempt_id"]}
+        with self.assertRaisesRegex(ValueError, "unsorted"):
+            dispatch_browser_job(mesh, {**completion, "ranking": list(reversed(expected))})
+        self.assertEqual(dispatch_browser_job(mesh, {**completion, "ranking": expected})["status"], "completed")
+
+        memory_placement = dispatch_browser_job(mesh, {**request, "min_memory_mib": 4096})
+        self.assertEqual(memory_placement["worker_id"], "host")
+        self.assertEqual(memory_placement["runtime"], "host")
+        self.assertEqual(mesh.run_worker_once("host")["status"], "completed")
+        status = dispatch_browser_job(mesh, {"action": "status", "job_id": memory_placement["job_id"]})
+        self.assertEqual(status["ranking"], expected)
+
+        dispatch_browser_job(mesh, {"action": "stop", **receiver})
+        self.assertEqual(dispatch_browser_job(mesh, request)["runtime"], "host")
+        with self.assertRaisesRegex(Exception, "No online worker"):
+            dispatch_browser_job(mesh, {**request, "prefer": "browser"})
+        with self.assertRaisesRegex(Exception, "No online worker"):
+            dispatch_browser_job(mesh, {**request, "min_memory_mib": 16384})
+        with self.assertRaisesRegex(ValueError, "finite numbers"):
+            dispatch_browser_job(mesh, {**request, "query": [float("nan"), 0, 0]})
+
+    def test_inbox_runs_without_submit_and_replays_only_missed_live_output(self):
+        import hashlib
+        from mesh_execution.inbox import INBOX_HASH, Inbox
+        from server_inbox import inbox_updates
+
+        mesh = self.make_stack("inbox").mesh
+        root = mesh.workspace_root / "inbox"
+        mesh.inbox = Inbox(root)
+        worker_id = "inbox-worker"
+        mesh.register_worker(worker_id=worker_id, capabilities=[INBOX_HASH])
+        source = root / "proof.txt"
+        source.write_text("automatic work")
+        (root / "symlink.txt").symlink_to(source)
+        (root / ".not-ready.txt").write_text("temporary")
+        mesh.inbox.scan(mesh, worker_id)
+        self.assertEqual(inbox_updates(mesh), [])
+        mesh.inbox.scan(mesh, worker_id)
+        before = inbox_updates(mesh)
+        self.assertEqual([item["name"] for item in before], ["proof.txt"])
+        self.assertEqual(before[-1]["status"], "Queued")
+
+        completed = mesh.run_worker_once(worker_id)
+        self.assertEqual(completed["status"], "completed")
+        updates = inbox_updates(mesh, before[-1]["seq"])
+        self.assertEqual([item["status"] for item in updates], ["Checking", "Complete"])
+        self.assertEqual(updates[-1]["sha256"], hashlib.sha256(b"automatic work").hexdigest())
+        self.assertEqual(inbox_updates(mesh, updates[-1]["seq"]), [])
+
+        mesh.inbox = Inbox(root)
+        mesh.inbox.scan(mesh, worker_id)
+        mesh.inbox.scan(mesh, worker_id)
+        self.assertEqual(inbox_updates(mesh, updates[-1]["seq"]), [])
+        source.write_text("changed after queue")
+        mesh.inbox.scan(mesh, worker_id)
+        mesh.inbox.scan(mesh, worker_id)
+        source.write_text("replaced after job admission")
+        result = mesh.run_worker_once(worker_id)
+        self.assertIn(result["status"], {"failed", "retry_wait"})
+        self.assertFalse(any(item["status"] == "Complete" for item in inbox_updates(mesh, updates[-1]["seq"])))
+
     def test_server_app_page_handler_returns_unified_phone_shell(self):
         alpha = self.make_stack("alpha")
         server.server_context["mesh"] = alpha.mesh

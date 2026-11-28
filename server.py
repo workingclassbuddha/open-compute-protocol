@@ -9,12 +9,17 @@ import errno
 import json
 import logging
 import os
+import subprocess
+import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from threading import Event, Thread
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from mesh import SovereignMesh
+from mesh_execution.inbox import INBOX_HASH, Inbox
+from mesh_execution.vector_rank import VECTOR_RANK
 from mesh.sovereign import _normalize_base_url, _preferred_local_base_url
 import ocp_startup
 from runtime import OCPRegistry, OCPStore
@@ -234,8 +239,11 @@ def _bootstrap_mesh(args) -> SovereignMesh:
         or None,
     )
     mesh.network_bind_host = args.host
+    runs_queue = getattr(args, "run_default_worker", False)
+    watch_inbox = getattr(args, "watch_inbox", None)
+    mesh.inbox = Inbox(watch_inbox) if watch_inbox else None
     register_worker = str(os.environ.get("OCP_AUTO_REGISTER_WORKER") or "").strip().lower()
-    if getattr(args, "run_default_worker", False) or register_worker in {"1", "true", "yes", "on"}:
+    if runs_queue or register_worker in {"1", "true", "yes", "on"}:
         worker_id = (
             os.environ.get("OCP_AUTO_WORKER_ID")
             or ocp_startup.default_worker_id(args.node_id or mesh.node_id)
@@ -243,8 +251,12 @@ def _bootstrap_mesh(args) -> SovereignMesh:
         mesh.register_worker(
             worker_id=worker_id,
             agent_id=args.agent_id,
-            capabilities=["worker-runtime", "shell", "python"],
-            resources={"cpu": 1},
+            capabilities=[
+                "worker-runtime", "shell", "python",
+                *([VECTOR_RANK] if runs_queue else []),
+                *([INBOX_HASH] if mesh.inbox else []),
+            ],
+            resources=_native_worker_resources() if runs_queue else {"cpu": 1},
             labels=["default", "launcher"],
             max_concurrent_jobs=1,
             metadata={"source": "ocp_startup", "auto_registered": True},
@@ -256,8 +268,31 @@ def _bootstrap_mesh(args) -> SovereignMesh:
     return mesh
 
 
+def _native_worker_resources() -> dict:
+    resources = {"cpu": os.cpu_count() or 1}
+    try:
+        total = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    except (OSError, ValueError):
+        total = 0
+        if sys.platform == "darwin":
+            try:
+                total = int(subprocess.check_output(
+                    ["/usr/sbin/sysctl", "-n", "hw.memsize"], timeout=2, text=True,
+                ))
+            except (OSError, ValueError, subprocess.SubprocessError):
+                pass
+    if total > 0:
+        resources["memory_mib"] = total // (1024 * 1024)
+    return resources
+
+
 def _run_default_worker(mesh: SovereignMesh, worker_id: str, stop: Event) -> None:
     while not stop.is_set():
+        if mesh.inbox:
+            try:
+                mesh.inbox.scan(mesh, worker_id)
+            except Exception:
+                logging.exception("OCP inbox could not be scanned")
         try:
             mesh.run_worker_once(worker_id)
         except Exception:
@@ -285,7 +320,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--agent-name", default="OCP Control Plane")
     parser.add_argument("--session-id", default="ocp-control-session")
     parser.add_argument("--run-default-worker", action="store_true", help="Process queued jobs with the local default worker.")
+    parser.add_argument("--watch-inbox", type=Path, help="Automatically checksum stable files in this directory.")
     args = parser.parse_args(argv)
+    if args.watch_inbox and not args.run_default_worker:
+        parser.error("--watch-inbox requires --run-default-worker")
 
     mesh = _bootstrap_mesh(args)
     httpd = build_http_server(mesh, host=args.host, port=args.port)

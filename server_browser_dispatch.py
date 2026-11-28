@@ -12,6 +12,7 @@ import secrets
 from threading import Lock
 
 from mesh_protocol import MeshPolicyError
+from mesh_execution.vector_rank import VECTOR_RANK, validate_ranking, validate_vectors
 from server_browser_client import build_browser_client_script
 from server_device_jobs import SHA256_WORKER_SCRIPT
 
@@ -24,7 +25,7 @@ FINISH_LOCK = Lock()
 
 def _browser_worker(mesh, worker_id):
     worker = mesh._row_to_worker(mesh._get_worker_row(str(worker_id or "")))
-    if not worker or worker.get("capabilities") != [JOB_KIND]:
+    if not worker or JOB_KIND not in worker.get("capabilities", []):
         raise MeshPolicyError("Browser receiver not found.")
     return worker
 
@@ -47,22 +48,77 @@ def _receiver(mesh, data):
 
 def _browser_job(mesh, job_id):
     job = mesh.get_job(str(job_id or ""))
-    if job.get("kind") != JOB_KIND:
+    if job.get("kind") not in {JOB_KIND, VECTOR_RANK}:
         raise MeshPolicyError("Browser job not found.")
     return job
+
+
+def _submit_vector(mesh, data):
+    vectors = validate_vectors(data.get("query"), data.get("candidates"))
+    preference = data.get("prefer", "auto")
+    if preference not in ("auto", "browser", "host"):
+        raise MeshPolicyError("prefer must be auto, browser, or host.")
+
+    required_worker = data.get("worker_id")
+    if required_worker is not None and (not isinstance(required_worker, str) or not required_worker):
+        raise MeshPolicyError("worker_id must identify a worker.")
+
+    minimum = {}
+    for key, request_key in (("cpu", "min_logical_cpus"), ("memory_mib", "min_memory_mib")):
+        value = data.get(request_key)
+        if value is not None:
+            if type(value) is not int or value < 1:
+                raise MeshPolicyError(f"{request_key} must be a positive integer.")
+            minimum[key] = value
+
+    candidates = []
+    for worker in mesh.list_workers(limit=100)["workers"]:
+        if required_worker and worker["id"] != required_worker:
+            continue
+        if VECTOR_RANK not in worker["capabilities"] or not _is_receiving(worker):
+            continue
+        browser = JOB_KIND in worker["capabilities"]
+        runtime = "browser" if browser else "host"
+        if preference != "auto" and preference != runtime:
+            continue
+        resources = worker["resources"]
+        if any(type(resources.get(key)) is not int or resources[key] < value for key, value in minimum.items()):
+            continue
+        busy = mesh._worker_active_attempts(worker["id"]) >= worker["max_concurrent_jobs"]
+        candidates.append((busy, not browser, -int(resources.get("cpu") or 0), worker["id"], runtime, resources))
+    if not candidates:
+        raise MeshPolicyError("No online worker meets the runtime and resource requirements.")
+
+    _, _, _, worker_id, runtime, resources = min(candidates)
+    placement = {"worker_id": worker_id, "runtime": runtime, "resources": resources}
+    result = mesh.submit_local_job({
+        "kind": VECTOR_RANK,
+        "requirements": {"worker_id": worker_id},
+        "metadata": {"vector_placement": placement},
+        "policy": {"classification": "trusted", "mode": "batch"},
+        "queue_policy": {"ack_deadline_seconds": 60, "max_attempts": 1},
+        "payload": vectors,
+    })
+    return {"job_id": result["job"]["id"], "status": result["status"], **placement}
 
 
 def dispatch_browser_job(mesh, data):
     action = data.get("action")
     if action == "register":
         token = secrets.token_urlsafe(32)
+        cpu = data.get("logical_cpus")
+        resources = {"cpu": cpu} if type(cpu) is int and 1 <= cpu <= 128 else {}
         worker = mesh.register_worker(
             worker_id="browser-" + secrets.token_urlsafe(18),
-            capabilities=[JOB_KIND],
+            capabilities=[JOB_KIND, VECTOR_RANK],
+            resources=resources,
             labels=["browser"],
             metadata={"receiver_token_sha256": hashlib.sha256(token.encode()).hexdigest()},
         )
         return {"worker_id": worker["id"], "receiver_token": token}
+
+    if action == "submit_vector":
+        return _submit_vector(mesh, data)
 
     if action == "send":
         worker = _browser_worker(mesh, data.get("worker_id"))
@@ -83,31 +139,38 @@ def dispatch_browser_job(mesh, data):
     if action == "status":
         job = _browser_job(mesh, data.get("job_id"))
         worker_id = job["requirements"]["worker_id"]
-        if job["status"] == "queued" and not _is_receiving(_browser_worker(mesh, worker_id)):
+        placement = job["metadata"].get("vector_placement") or {}
+        browser = job["kind"] == JOB_KIND or placement.get("runtime") == "browser"
+        if browser and job["status"] == "queued" and not _is_receiving(_browser_worker(mesh, worker_id)):
             # An abandoned foreground session cannot accept its queued work.
             job = mesh.cancel_job(job["id"], reason="browser_receiver_offline")
-        result = {"status": job["status"], "worker_id": worker_id}
+        result = {"status": job["status"], "worker_id": worker_id, **placement}
         if job["status"] == "completed":
             artifact = mesh.get_artifact(job["result_ref"]["id"])
             payload = json.loads(base64.b64decode(artifact["content_base64"]))
-            result["fingerprint"] = payload["fingerprint"]
+            field = "ranking" if job["kind"] == VECTOR_RANK else "fingerprint"
+            result[field] = payload[field]
         return result
 
-    if action not in ("receive", "finish", "stop"):
+    if action not in ("receive", "finish", "stop", "resume"):
         raise MeshPolicyError("Unknown browser dispatch action.")
     worker = _receiver(mesh, data)
-    if action == "stop":
-        mesh.heartbeat_worker(worker["id"], status="inactive")
-        return {"status": "inactive"}
+    if action in ("stop", "resume"):
+        status = "inactive" if action == "stop" else "active"
+        with FINISH_LOCK:
+            mesh.heartbeat_worker(worker["id"], status=status)
+        return {"status": status}
     if action == "receive":
-        claim = mesh.claim_next_job(worker["id"], ttl_seconds=60)
+        with FINISH_LOCK:
+            claim = mesh.claim_next_job(worker["id"], ttl_seconds=60)
         if claim["status"] != "claimed":
             return {"status": "idle"}
+        job = claim["job"]
+        payload = job["payload_inline"]
+        fields = ("query", "candidates") if job["kind"] == VECTOR_RANK else ("text",)
         return {
-            "status": "claimed",
-            "job_id": claim["job"]["id"],
-            "attempt_id": claim["attempt"]["id"],
-            "text": claim["job"]["payload_inline"]["text"],
+            "status": "claimed", "job_id": job["id"], "attempt_id": claim["attempt"]["id"],
+            "kind": job["kind"], **{key: payload[key] for key in fields},
         }
 
     with FINISH_LOCK:
@@ -129,17 +192,39 @@ def _finish_job(mesh, worker, data):
     if data.get("failed") is True:
         attempt_result = mesh.fail_job_attempt(attempt_id, error="Browser execution failed", retryable=False)
     else:
-        fingerprint = data.get("fingerprint")
-        if not isinstance(fingerprint, str) or not re.fullmatch(r"[0-9a-f]{64}", fingerprint):
-            raise MeshPolicyError("Invalid SHA-256 fingerprint.")
-        attempt_result = mesh.complete_job_attempt(attempt_id, {"fingerprint": fingerprint}, executor=worker["id"])
+        if job["kind"] == VECTOR_RANK:
+            result = {"ranking": validate_ranking(data.get("ranking"), len(job["payload_inline"]["candidates"]))}
+        else:
+            fingerprint = data.get("fingerprint")
+            if not isinstance(fingerprint, str) or not re.fullmatch(r"[0-9a-f]{64}", fingerprint):
+                raise MeshPolicyError("Invalid SHA-256 fingerprint.")
+            result = {"fingerprint": fingerprint}
+        attempt_result = mesh.complete_job_attempt(attempt_id, result, executor=worker["id"])
     return {"status": attempt_result["status"]}
 
 
 def render_browser_dispatch_page() -> str:
-    return BROWSER_DISPATCH_PAGE.replace("{{BROWSER_CLIENT}}", build_browser_client_script()).replace(
-        "{{SHA256_WORKER}}", SHA256_WORKER_SCRIPT
+    return (
+        BROWSER_DISPATCH_PAGE.replace("{{BROWSER_CLIENT}}", build_browser_client_script())
+        .replace("{{SHA256_WORKER}}", SHA256_WORKER_SCRIPT)
+        .replace("{{VECTOR_WORKER}}", VECTOR_WORKER_SCRIPT)
     )
+
+
+VECTOR_WORKER_SCRIPT = """
+  self.onmessage = ({ data: { query, candidates } }) => {
+    const norm = (vector) => Math.sqrt(vector.reduce((total, n) => total + n * n, 0));
+    const queryNorm = norm(query);
+    const ranking = candidates.map((vector, index) => {
+      const denominator = queryNorm * norm(vector);
+      const dot = query.reduce((total, n, dimension) => total + n * vector[dimension], 0);
+      const score = denominator ? Math.max(-1, Math.min(1, dot / denominator)) : 0;
+      return { index, score };
+    });
+    ranking.sort((a, b) => b.score - a.score || a.index - b.index);
+    self.postMessage({ ranking });
+  };
+""".strip()
 
 
 BROWSER_DISPATCH_PAGE = """<!doctype html>
@@ -178,7 +263,7 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
   <p>Send text for another browser to checksum. OCP carries the text and result between the two devices.</p>
   <section aria-labelledby="receiver-title">
     <h2 id="receiver-title">Receive on this device</h2>
-    <p>Start receiving, then share the link with the sender. Keep this page visible while receiving.</p>
+    <p>Enable this browser once. OCP remembers it and resumes receiving when you reopen this visible page.</p>
     <button type="button" id="start">Start Receiving</button>
     <button type="button" id="stop" disabled>Stop Receiving</button>
     <div id="link-box" hidden>
@@ -200,10 +285,19 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
     <output id="fingerprint" aria-label="SHA-256 fingerprint"></output>
     <button type="button" id="copy-result" hidden>Copy Checksum</button>
   </section>
+  <section aria-labelledby="vector-title">
+    <h2 id="vector-title">Automatic AI task</h2>
+    <p>Rank three sample embeddings by similarity. OCP chooses a compatible visible browser or a host worker.</p>
+    <button type="button" id="rank">Run AI Ranking Sample</button>
+    <p role="status" id="rank-status"></p>
+    <output id="ranking" aria-label="Ranking result"></output>
+  </section>
 </main>
 <script>
 {{BROWSER_CLIENT}}
   const workerCode = `{{SHA256_WORKER}}`;
+  const vectorCode = `{{VECTOR_WORKER}}`;
+  const receiverKey = "ocp_browser_receiver_v1";
   const lookup = (id) => document.getElementById(id);
   const start = lookup("start");
   const stop = lookup("stop");
@@ -223,9 +317,9 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
   const pause = () => new Promise((resolve) => setTimeout(resolve, 2000));
   let receiver;
 
-  function checksum(text) {
+  function compute(code, payload) {
     return new Promise((resolve, reject) => {
-      const url = URL.createObjectURL(new Blob([workerCode], { type: "text/javascript" }));
+      const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
       let worker;
       function finish() {
         worker?.terminate();
@@ -236,13 +330,13 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
         worker.onmessage = ({ data }) => {
           finish();
           if (data.error) reject(new Error(data.error));
-          else resolve(data.fingerprint);
+          else resolve(data);
         };
         worker.onerror = () => {
           finish();
-          reject(new Error("Could not compute checksum."));
+          reject(new Error("Could not run the browser job."));
         };
-        worker.postMessage(new Blob([text]));
+        worker.postMessage(payload);
       } catch (error) {
         finish();
         reject(error);
@@ -259,7 +353,9 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
             const delivery = { ...credentials, job_id: job.job_id, attempt_id: job.attempt_id };
             let result;
             try {
-              result = { fingerprint: await checksum(job.text) };
+              result = job.kind === "ai.vector_rank"
+                ? await compute(vectorCode, { query: job.query, candidates: job.candidates })
+                : await compute(workerCode, new Blob([job.text]));
             } catch {
               result = { failed: true };
             }
@@ -276,10 +372,21 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
     }
   }
 
-  start.onclick = async () => {
+  function remember(credentials) {
+    try {
+      if (credentials) localStorage.setItem(receiverKey, JSON.stringify(credentials));
+      else localStorage.removeItem(receiverKey);
+    } catch {
+      // Browsers that block storage can still receive for this page visit.
+    }
+  }
+
+  async function startReceiving(saved) {
     start.disabled = true;
     try {
-      receiver = await call("register");
+      if (saved) await call("resume", saved);
+      receiver = saved || await call("register", { logical_cpus: navigator.hardwareConcurrency });
+      remember(receiver);
       const link = new URL(location.pathname, location.origin);
       link.searchParams.set("worker", receiver.worker_id);
       lookup("receiver-link").value = link.href;
@@ -289,12 +396,15 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
       void receive(receiver);
     } catch (error) {
       receiverStatus.textContent = error.message;
+      if (saved && /^Browser receiver not found|^Invalid browser receiver credentials/.test(error.message)) remember(null);
       start.disabled = false;
     }
-  };
+  }
+  start.onclick = () => startReceiving(null);
   stop.onclick = async () => {
     const credentials = receiver;
     receiver = null;
+    remember(null);
     stop.disabled = true;
     lookup("link-box").hidden = true;
     try {
@@ -364,9 +474,51 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
     }
   };
 
+  lookup("rank").onclick = async (event) => {
+    const button = event.currentTarget;
+    const status = lookup("rank-status");
+    const output = lookup("ranking");
+    button.disabled = true;
+    output.textContent = "";
+    status.textContent = "Choosing a worker…";
+    try {
+      const placed = await call("submit_vector", {
+        query: [1, 0, 0],
+        candidates: [[0, 1, 0], [1, 0, 0], [0.6, 0.8, 0]]
+      });
+      if (placed.status !== "queued") throw new Error("OCP could not queue the ranking job.");
+      const runtime = placed.runtime === "browser" ? "browser" : "host worker";
+      status.textContent = "Assigned to " + runtime + " (" + placed.worker_id + ").";
+      for (let check = 0; check < 35; check++) {
+        await pause();
+        const result = await call("status", { job_id: placed.job_id });
+        if (result.status === "completed") {
+          status.textContent = "Completed on " + runtime + " (" + placed.worker_id + ").";
+          output.textContent = result.ranking.map(({ index, score }) =>
+            "Candidate " + (index + 1) + " · " + score.toFixed(3)).join("  /  ");
+          return;
+        }
+        if (!["queued", "running", "retry_wait"].includes(result.status)) {
+          throw new Error("The job ended with status " + result.status + ".");
+        }
+      }
+      status.textContent = "The job is still pending (" + placed.job_id + ").";
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  };
   if (!window.isSecureContext || typeof Worker !== "function" || !window.crypto?.subtle) {
     start.disabled = true;
     receiverStatus.textContent = "Open this page over HTTPS in a current browser to receive jobs.";
+  } else {
+    try {
+      const saved = JSON.parse(localStorage.getItem(receiverKey));
+      if (saved?.worker_id && saved?.receiver_token) void startReceiving(saved);
+    } catch {
+      // A manual opt-in remains available when storage cannot be read.
+    }
   }
 </script>
 </body>

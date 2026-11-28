@@ -9,6 +9,9 @@ from typing import Any, Optional
 
 from mesh_protocol import MeshPolicyError
 
+from .inbox import INBOX_HASH, INBOX_PROGRESS
+from .vector_rank import VECTOR_RANK, rank_vectors, validate_vectors
+
 
 class MeshExecutionService:
     """Execution adapters for shell, python, docker, and wasm jobs."""
@@ -331,7 +334,11 @@ class MeshExecutionService:
         requirements = dict(spec.get("requirements") or {})
         policy = self.mesh._normalize_policy(spec.get("policy") or policy)
         metadata["job_spec"] = spec
-        if kind == "browser.sha256":
+        if kind == VECTOR_RANK:
+            validate_vectors((job_body.get("payload") or {}).get("query"), (job_body.get("payload") or {}).get("candidates"))
+        if kind == INBOX_HASH and (peer_id != self.mesh.node_id or getattr(self.mesh, "inbox", None) is None):
+            raise MeshPolicyError("Inbox jobs require a locally enabled inbox.")
+        if kind in {"browser.sha256", VECTOR_RANK, INBOX_HASH}:
             worker = self.mesh._row_to_worker(self.mesh._get_worker_row(requirements.get("worker_id") or ""))
             admitted = worker is not None and self.mesh._requirements_satisfied_for_worker(requirements, worker)
         else:
@@ -560,6 +567,21 @@ class MeshExecutionService:
         )
         execution = dict(spec.get("execution") or {})
         runtime_environment = dict(spec.get("runtime_environment") or {})
+        if kind == INBOX_HASH:
+            inbox = getattr(self.mesh, "inbox", None)
+            if inbox is None:
+                raise MeshPolicyError("The inbox is disabled.")
+
+            def progress(processed, total):
+                self.mesh._record_event(
+                    INBOX_PROGRESS, peer_id=self.mesh.node_id, request_id=job["request_id"],
+                    payload={"job_id": job["id"], "processed": processed, "total": total},
+                )
+
+            return "inbox-checksum", inbox.checksum(payload, progress), {}
+        if kind == VECTOR_RANK:
+            vectors = validate_vectors(payload.get("query"), payload.get("candidates"))
+            return "vector-rank-worker", {"ranking": rank_vectors(**vectors)}, {}
         if kind == "shell.command":
             argv = [str(part) for part in (execution.get("command") or [])]
             if not argv:

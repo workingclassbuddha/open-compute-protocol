@@ -10,7 +10,7 @@
 
 **Run and track jobs across devices you already own.**
 
-[![Tests](https://img.shields.io/badge/tests-190%20passing-00FF88?style=flat-square&labelColor=06090F)](./tests/test_sovereign_mesh.py)
+[![Tests](https://img.shields.io/badge/tests-192%20passing-00FF88?style=flat-square&labelColor=06090F)](./tests/test_sovereign_mesh.py)
 [![Release](https://img.shields.io/badge/desktop%20alpha-v0.1.4-F6C177?style=flat-square&labelColor=06090F)](https://github.com/workingclassbuddha/open-compute-protocol/releases/tag/v0.1.4)
 [![Version](https://img.shields.io/badge/wire%20version-sovereign--mesh%2Fv1-00D4FF?style=flat-square&labelColor=06090F)](./docs/OCP_STATUS.md)
 [![Status](https://img.shields.io/badge/status-active%20development-C8A96E?style=flat-square&labelColor=06090F)](./docs/OCP_MASTER_PLAN.md)
@@ -21,9 +21,9 @@
 
 <br/>
 
-The Open Compute Protocol is an open-source alpha for running jobs on a trusted set of devices you control. Its Jobs screen lets you run a task in your current browser, send a supported task to another browser, or let OCP pick an eligible worker.
+The Open Compute Protocol is an open-source alpha for running jobs on a trusted set of devices you control. It can start approved local jobs from a watched folder, route supported tasks to eligible workers, and stream progress and results to another device.
 
-[Quick start](#quick-start) · [Browser jobs](#browser-jobs) · [Security model](./docs/SECURITY_MODEL.md)
+[Quick start](#quick-start) · [Automatic jobs](#automatic-jobs-and-live-view) · [Browser jobs](#browser-jobs) · [Security model](./docs/SECURITY_MODEL.md)
 
 <br/>
 
@@ -216,6 +216,18 @@ The v0.1.7 development series is a stabilization pass around packaging, security
 
 OCP serves its Jobs screen at `/` and `/app`. The page shows coordinator connectivity, worker job details, and a collapsible mesh diagnostics section.
 
+### Automatic jobs and Live view
+
+On macOS, start OCP from the source checkout with a dedicated inbox:
+
+```bash
+python3 server.py --host 127.0.0.1 --run-default-worker --watch-inbox "$HOME/OCP Inbox"
+```
+
+Saving a stable file to that folder queues a SHA-256 checksum job automatically. The first workflow handles ordinary files up to 64 MiB and leaves the originals in place. Open `/live` on the host to see progress and results. A phone can open the same view through an authorized private-network connection. The view catches up after a disconnect, and the worker processes jobs while the host is awake.
+
+An AI or script can also submit the bounded [vector-ranking job](./docs/OCP_HTTP_API.md#automatic-vector-ranking). OCP chooses from eligible workers using availability, runtime preference, and any advertised CPU or memory minimums requested by the caller.
+
 ### Browser jobs
 
 | Where it runs | What you can try |
@@ -224,7 +236,7 @@ OCP serves its Jobs screen at `/` and `/app`. The page shows coordinator connect
 | **Another device** | Open `/device/dispatch` on the receiver, select **Start Receiving**, and share its link. Open that link on the sender to queue a text checksum (up to 16 KiB UTF-8). The coordinator carries the text and result, and the receiving browser performs the checksum. |
 | **OCP worker** | Choose **Run on Best Device** to schedule a shell proof. Start the local node with `python3 server.py --host 127.0.0.1 --run-default-worker` to let its default worker process queued jobs. |
 
-Localhost supports the same-device demo. Use HTTPS on a trusted network to try the browser receiver from another device, and keep the receiver tab visible while it works. For a network-reachable node, configure operator authorization and supply the credential through the authorized browser link. The browser dispatch lane currently supports the bounded checksum job. See [operator authorization](./docs/OPERATOR_AUTH.md) and the [security model](./docs/SECURITY_MODEL.md).
+Localhost supports the same-device demo. Use HTTPS on a trusted network to try the browser receiver from another device, and keep the receiver tab visible while it works. For a network-reachable node, configure operator authorization and supply the credential through the authorized browser link. The browser dispatch lane supports text checksums and bounded vector ranking. See [operator authorization](./docs/OPERATOR_AUTH.md) and the [security model](./docs/SECURITY_MODEL.md).
 
 ### Desktop launchers
 
@@ -332,7 +344,7 @@ python3 -m unittest tests.test_sovereign_mesh
 python3 server.py --help
 ```
 
-The full Python regression suite passed **190 tests** for the browser-dispatch and Jobs-screen update.
+The full Python regression suite passed **192 tests** for the automatic Inbox, Live view, and vector-ranking update.
 
 ---
 
@@ -396,7 +408,7 @@ OCP is already past "protocol sketch" stage. If it keeps going in this direction
 
 ## Releases and related projects
 
-The default branch declares Python package version `0.1.7.dev0`. The latest published download is the [v0.1.4 Desktop Alpha RC](https://github.com/workingclassbuddha/open-compute-protocol/releases/tag/v0.1.4), an unsigned macOS archive. The Jobs screen and browser dispatch described above are available from the current source checkout. The v0.1.6 notes document earlier source changes.
+The default branch declares Python package version `0.1.7.dev0`. The latest published download is the [v0.1.4 Desktop Alpha RC](https://github.com/workingclassbuddha/open-compute-protocol/releases/tag/v0.1.4), an unsigned macOS archive. The automatic Inbox, Live view, and resource-aware vector ranking are available from the current source checkout. The v0.1.6 notes document earlier source changes.
 
 Independent companion projects: [Constraint Net](https://github.com/workingclassbuddha/constraint-net) for consent-gated actions, and [Hermes Relay](https://github.com/workingclassbuddha/hermes-relay-for-chrome) for browser continuity. Neither is an OCP dependency.
 

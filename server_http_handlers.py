@@ -5,6 +5,7 @@ import ipaddress
 import os
 from typing import Any
 
+from server_inbox import render_inbox_page, stream_inbox
 from server_app import build_app_manifest as _build_app_manifest, build_app_page as _build_app_page
 from server_app_history import (
     list_app_status_history as _list_app_status_history,
@@ -222,6 +223,19 @@ class OCPRouteHandlerMixin:
 
     def _handle_easy_page(self):
         self._send_html(_build_easy_page(self._mesh()))
+
+    def _handle_inbox_page(self):
+        self._send_html(render_inbox_page())
+
+    def _handle_inbox_events(self, params):
+        mesh = self._mesh()
+        local = _is_loopback_client(_client_host(self)) and _is_loopback_client(
+            getattr(mesh, "network_bind_host", None) or "unbound"
+        )
+        if not (local or _operator_authorized(self)):
+            self._send_json(_operator_auth_failure("GET", "/live/events", self), 401)
+            return
+        stream_inbox(self, mesh, params)
 
     def _handle_app_page(self):
         self._send_html(_build_app_page(self._mesh()))

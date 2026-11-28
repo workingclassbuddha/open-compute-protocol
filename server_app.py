@@ -625,6 +625,7 @@ def build_app_page(mesh: SovereignMesh) -> str:
     <section id="today" class="module active today" aria-label="Jobs">
       <section class="panel job-launcher" aria-labelledby="job-heading">
         <h1 id="job-heading">Where should the job run?</h1>
+      <p><a href="/live">Open live activity →</a></p>
         <div class="job-grid">
           <article class="job-card">
             <h2>This device</h2>
