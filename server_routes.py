@@ -32,6 +32,8 @@ GET_ROUTE_GROUPS: dict[str, tuple[RouteSpec, ...]] = {
     "pages": (
         RouteSpec(path="/", handler_name="_handle_app_page"),
         RouteSpec(path="/app", handler_name="_handle_app_page"),
+        RouteSpec(path="/device", handler_name="_handle_device_jobs_page"),
+        RouteSpec(path="/device/dispatch", handler_name="_handle_browser_dispatch_page"),
         RouteSpec(path="/app.webmanifest", handler_name="_handle_app_manifest"),
         RouteSpec(path="/easy", handler_name="_handle_easy_page"),
         RouteSpec(path="/control", handler_name="_handle_control_page"),
@@ -85,6 +87,9 @@ GET_ROUTE_GROUPS: dict[str, tuple[RouteSpec, ...]] = {
 
 
 POST_ROUTE_GROUPS: dict[str, tuple[RouteSpec, ...]] = {
+    "pages": (
+        RouteSpec(path="/device/dispatch", handler_name="_handle_browser_dispatch", argument_kind="data"),
+    ),
     "runtime": (
         RouteSpec(path="/mesh/handshake", handler_name="_handle_mesh_handshake", argument_kind="data"),
         RouteSpec(path="/mesh/device-profile", handler_name="_handle_mesh_device_profile_update", argument_kind="data"),

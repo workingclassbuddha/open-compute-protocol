@@ -41,13 +41,7 @@ def build_app_manifest(mesh: SovereignMesh) -> dict[str, Any]:
 def build_app_page(mesh: SovereignMesh) -> str:
     summary = _node_summary(mesh)
     bootstrap_json = html.escape(json.dumps(summary, sort_keys=True), quote=True)
-    node_id = html.escape(str(summary.get("node_id") or "ocp-node"))
     display_name = html.escape(str(summary.get("display_name") or "OCP Node"))
-    device_class = html.escape(str(summary.get("device_class") or "unknown"))
-    form_factor = html.escape(str(summary.get("form_factor") or "device"))
-    protocol = html.escape(str(summary.get("protocol_release") or "0.1"))
-    version = html.escape(str(summary.get("protocol_version") or ""))
-    version_label = f" / {version}" if version else ""
     browser_client_js = build_browser_client_script()
 
     return f"""<!doctype html>
@@ -94,35 +88,47 @@ def build_app_page(mesh: SovereignMesh) -> str:
       margin: 0 auto;
       padding: 18px clamp(14px, 3vw, 28px) 32px;
     }}
-    .hero {{
-      display: grid;
-      grid-template-columns: minmax(0, 1.5fr) minmax(260px, 0.7fr);
-      gap: 18px;
-      align-items: stretch;
-      margin-bottom: 16px;
-    }}
     .panel {{
-      background: rgba(8, 16, 22, 0.84);
+      background: rgba(8, 16, 22, 0.9);
       border: 1px solid var(--line);
-      border-radius: 28px;
+      border-radius: 24px;
       box-shadow: var(--shadow);
-      backdrop-filter: blur(16px);
     }}
-    .intro {{
-      padding: clamp(22px, 4vw, 38px);
-      position: relative;
-      overflow: hidden;
+    .app-header {{
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      margin: 0 0 16px;
+      padding: 10px 2px;
     }}
-    .intro::after {{
-      content: "";
-      position: absolute;
-      width: 190px;
-      height: 190px;
-      right: -70px;
-      top: -70px;
-      border-radius: 999px;
-      background: conic-gradient(from 180deg, rgba(12, 92, 120, 0.22), rgba(168, 108, 36, 0.28), transparent);
+    .brand {{
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      font-weight: 750;
+      letter-spacing: -0.02em;
     }}
+    .brand-mark {{
+      display: grid;
+      place-items: center;
+      width: 40px;
+      height: 40px;
+      border: 1px solid #4ea382;
+      border-radius: 11px;
+      color: var(--green);
+      font-size: 0.72rem;
+      letter-spacing: 0.08em;
+    }}
+    .coordinator {{
+      display: grid;
+      gap: 1px;
+      text-align: right;
+    }}
+    .coordinator strong {{ font-size: 0.95rem; overflow-wrap: anywhere; }}
+    .coordinator span {{ color: var(--muted); font-size: 0.78rem; }}
+    .coordinator[data-state="ready"] span {{ color: var(--green); }}
+    .coordinator[data-state="unreachable"] span {{ color: var(--gold); }}
     .eyebrow {{
       margin: 0 0 12px;
       color: var(--green);
@@ -132,60 +138,78 @@ def build_app_page(mesh: SovereignMesh) -> str:
       text-transform: uppercase;
     }}
     h1 {{
-      max-width: 780px;
       margin: 0;
-      font-size: clamp(2.25rem, 8vw, 5.75rem);
-      line-height: 0.88;
-      letter-spacing: -0.08em;
-      color: #f6f1dd;
+      font-size: clamp(2rem, 5.2vw, 4rem);
+      line-height: 1.04;
+      letter-spacing: -0.055em;
     }}
-    .lead {{
-      max-width: 760px;
-      margin: 18px 0 0;
-      color: var(--muted);
-      font-size: clamp(1rem, 2.5vw, 1.22rem);
-      line-height: 1.55;
+    .job-launcher {{
+      padding: clamp(18px, 4vw, 36px);
+      background: radial-gradient(ellipse at top left, #162d2c, #0a171b 72%);
     }}
-    .node-card {{
-      padding: 22px;
+    .job-grid {{
+      margin-top: clamp(15px, 3vw, 24px);
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+    }}
+    .job-card {{
+      min-width: 0;
       display: flex;
       flex-direction: column;
-      justify-content: space-between;
-      gap: 18px;
+      align-items: flex-start;
+      padding: clamp(14px, 2vw, 22px);
+      background: #0b181e;
+      border: 1px solid #2b484b;
+      border-radius: 16px;
     }}
-    .node-card h2 {{ margin: 0 0 6px; font-size: 1.3rem; }}
-    .node-card p {{ margin: 0; color: var(--muted); line-height: 1.45; }}
-    .chips {{
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin-top: 16px;
-    }}
-    .chip {{
+    .job-card:first-child {{ border-color: #568f76; }}
+    .job-card h2 {{ margin: 0; font-size: 1.2rem; letter-spacing: -0.025em; }}
+    .job-card p {{ flex: 1; margin: 7px 0 16px; color: #bacbd0; line-height: 1.45; }}
+    .job-card a, .job-card button {{
+      min-height: 44px;
       display: inline-flex;
-      border: 1px solid var(--line);
-      border-radius: 999px;
-      padding: 8px 10px;
-      background: rgba(255, 255, 255, 0.05);
-      color: #d8eceb;
-      font-size: 0.82rem;
+      align-items: center;
+      padding: 8px 13px;
+      border: 1px solid #658d91;
+      border-radius: 9px;
+      text-decoration: none;
+      background: transparent;
+      color: #eff9f9;
+      font: inherit;
+      font-weight: 650;
+      cursor: pointer;
+    }}
+    .job-card:first-child a {{ background: var(--green); color: #071711; border-color: var(--green); }}
+    .job-card button:disabled {{ opacity: 0.6; cursor: wait; }}
+    .job-card a:hover, .job-card button:not(:disabled):hover {{ box-shadow: 0 0 0 1px currentColor; }}
+    .job-card a:focus-visible, button:focus-visible, summary:focus-visible {{
+      outline: 2px solid var(--blue);
+      outline-offset: 3px;
+    }}
+    .worker-result {{
+      margin-top: 14px;
+      line-height: 1.4;
+      color: #cfe8db;
+      overflow-wrap: anywhere;
+    }}
+    .worker-result a {{ margin-left: 0.55em; color: var(--blue); }}
+    .mesh-diagnostics {{ margin-top: 16px; background: #0a151b; }}
+    .mesh-diagnostics summary {{
+      min-height: 48px;
+      padding: 14px 18px;
+      cursor: pointer;
+      color: #d8e5e6;
       font-weight: 700;
     }}
-    .install {{
-      border-radius: 20px;
-      padding: 14px;
-      background: rgba(0, 0, 0, 0.28);
-      border: 1px solid rgba(104, 242, 167, 0.12);
-      color: #fff9ed;
-    }}
-    .install strong {{ display: block; margin-bottom: 4px; }}
-    .install span {{ color: rgba(255, 249, 237, 0.75); font-size: 0.9rem; line-height: 1.4; }}
+    .mesh-diagnostics[open] summary {{ border-bottom: 1px solid var(--line); }}
+    .mesh-diagnostics .today-grid {{ padding: clamp(12px, 2vw, 20px); }}
     .tabs {{
       position: sticky;
       top: 0;
       z-index: 20;
       display: grid;
-      grid-template-columns: repeat(4, 1fr);
+      grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: 8px;
       padding: 10px;
       margin-bottom: 14px;
@@ -204,7 +228,7 @@ def build_app_page(mesh: SovereignMesh) -> str:
       font-weight: 800;
       cursor: pointer;
     }}
-    .tab[aria-selected="true"] {{
+    .tab[aria-current="page"] {{
       color: #061015;
       background: linear-gradient(135deg, var(--green), var(--blue));
       box-shadow: 0 10px 22px rgba(88, 196, 245, 0.20);
@@ -215,9 +239,7 @@ def build_app_page(mesh: SovereignMesh) -> str:
       min-height: 68vh;
     }}
     .module.active {{ display: block; }}
-    .today {{
-      padding: clamp(16px, 3vw, 24px);
-    }}
+    .today {{ min-height: 0; }}
     .today-grid {{
       display: grid;
       grid-template-columns: minmax(0, 1.35fr) minmax(260px, 0.65fr);
@@ -296,7 +318,7 @@ def build_app_page(mesh: SovereignMesh) -> str:
       border-radius: 18px;
       padding: 14px 18px;
       background: linear-gradient(135deg, var(--green), var(--blue));
-      color: white;
+      color: #071711;
       font-weight: 900;
       cursor: pointer;
       box-shadow: 0 14px 30px rgba(12, 92, 120, 0.22);
@@ -546,7 +568,7 @@ def build_app_page(mesh: SovereignMesh) -> str:
       border-radius: 16px;
       padding: 12px 14px;
       background: var(--green);
-      color: white;
+      color: #071711;
       font-weight: 800;
       cursor: pointer;
     }}
@@ -564,9 +586,8 @@ def build_app_page(mesh: SovereignMesh) -> str:
       line-height: 1.5;
     }}
     @media (max-width: 780px) {{
-      .hero {{ grid-template-columns: 1fr; }}
-      .tabs {{ border-radius: 20px; grid-template-columns: repeat(2, 1fr); }}
-      .tab {{ min-height: 44px; font-size: 0.92rem; }}
+      .tabs {{ border-radius: 14px; gap: 4px; padding: 5px; }}
+      .tab {{ min-height: 44px; font-size: 0.88rem; border-radius: 10px; }}
       .module-head {{ align-items: flex-start; flex-direction: column; }}
       .open-link {{ width: 100%; }}
       .today-grid {{ grid-template-columns: 1fr; }}
@@ -575,45 +596,59 @@ def build_app_page(mesh: SovereignMesh) -> str:
       .protocol-grid {{ grid-template-columns: 1fr; }}
       iframe {{ min-height: 72vh; }}
     }}
+    @media (max-width: 650px) {{
+      .job-grid {{ grid-template-columns: 1fr; gap: 8px; }}
+      .job-card p {{ margin-bottom: 10px; }}
+      .app-header {{ gap: 9px; margin-bottom: 8px; padding: 2px 0; }}
+      .brand {{ gap: 7px; font-size: 0.85rem; }}
+      .brand-mark {{ width: 34px; height: 34px; }}
+    }}
   </style>
 </head>
 <body>
   <main class="app-shell" data-ocp-app="{bootstrap_json}">
-    <section class="hero">
-      <div class="panel intro">
-        <p class="eyebrow">Open Compute Protocol</p>
-        <h1>One app for the mesh.</h1>
-        <p class="lead">
-          OCP App brings setup, the phone control deck, and protocol inspection into one installable local-first surface.
-          The old routes still work: <strong>/easy</strong> for OCP Easy Setup and <strong>/control</strong> for OCP Control Deck.
-        </p>
+    <header class="app-header">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">OCP</span>Open Compute Protocol</div>
+      <div class="coordinator" data-coordinator>
+        <strong>{display_name}</strong>
+        <span data-host-status role="status">Connecting to coordinator…</span>
       </div>
-      <aside class="panel node-card" aria-label="Current OCP node">
-        <div>
-          <p class="eyebrow">This node</p>
-          <h2>{display_name}</h2>
-          <p>{node_id}</p>
-          <div class="chips">
-            <span class="chip">{device_class}</span>
-            <span class="chip">{form_factor}</span>
-            <span class="chip">OCP {protocol}{version_label}</span>
-          </div>
-        </div>
-        <div class="install">
-          <strong>Install this app</strong>
-          <span>On your phone, open this page, choose Share or browser menu, then Add to Home Screen.</span>
-        </div>
-      </aside>
-    </section>
+    </header>
 
     <nav class="tabs" aria-label="OCP app sections">
-      <button class="tab" type="button" data-tab="today" aria-selected="true">Today</button>
-      <button class="tab" type="button" data-tab="setup" aria-selected="false">Setup Details</button>
-      <button class="tab" type="button" data-tab="control" aria-selected="false">Advanced Control</button>
-      <button class="tab" type="button" data-tab="protocol" aria-selected="false">Protocol</button>
+      <button class="tab" type="button" data-tab="today" aria-controls="today" aria-current="page">Jobs</button>
+      <button class="tab" type="button" data-tab="setup" aria-controls="setup">Setup</button>
+      <button class="tab" type="button" data-tab="control" aria-controls="control">Control</button>
+      <button class="tab" type="button" data-tab="protocol" aria-controls="protocol">Protocol</button>
     </nav>
 
-    <section id="today" class="panel module active today" aria-label="OCP Today module">
+    <section id="today" class="module active today" aria-label="Jobs">
+      <section class="panel job-launcher" aria-labelledby="job-heading">
+        <h1 id="job-heading">Where should the job run?</h1>
+        <div class="job-grid">
+          <article class="job-card">
+            <h2>This device</h2>
+            <p>Calculate a file checksum in this browser. The file stays on this device.</p>
+            <a href="/device">Run on This Device</a>
+          </article>
+          <article class="job-card">
+            <h2>Another device</h2>
+            <p>Send text to a receiving browser and get the checksum back.</p>
+            <a href="/device/dispatch">Send or Receive a Job</a>
+          </article>
+          <article class="job-card">
+            <h2>OCP worker</h2>
+            <p>Let OCP select an available worker for a shell proof.</p>
+            <button type="button" data-run-best-device>Run on Best Device</button>
+          </article>
+        </div>
+        <div class="worker-result" data-worker-feedback hidden>
+          <span data-best-device-result role="status"></span>
+          <a data-worker-job-link hidden>View job details</a>
+        </div>
+      </section>
+      <details class="panel mesh-diagnostics">
+        <summary>Mesh status and diagnostics</summary>
       <div class="today-grid">
         <div class="today-card">
           <p class="eyebrow">Setup Doctor</p>
@@ -652,7 +687,6 @@ def build_app_page(mesh: SovereignMesh) -> str:
           </div>
           <div class="today-actions">
             <button class="primary-action" type="button" data-activate-autonomic>Activate Mesh</button>
-            <button class="secondary-action" type="button" data-run-best-device>Run on Best Device</button>
             <button class="secondary-action" type="button" data-replicate-proof-artifact>Replicate Proof Artifact</button>
             <button class="secondary-action" type="button" data-refresh-status>Refresh</button>
             <a class="secondary-action" href="/mesh/app/status" target="_blank" rel="noreferrer">Inspect App Status</a>
@@ -665,13 +699,14 @@ def build_app_page(mesh: SovereignMesh) -> str:
         <aside class="today-card">
           <p class="eyebrow">Phone Link + QR</p>
           <h3>Mission Control on your phone</h3>
-          <p>Open the same trusted mesh story on your phone, then use this LAN link from the same Wi-Fi.</p>
+          <p>Open this link on a phone or tablet that can reach this OCP node.</p>
           <div class="phone-link" data-phone-link>/app</div>
           <div class="today-actions" style="margin-top: 10px;">
             <button class="secondary-action" type="button" data-copy-phone-link>Copy Phone Link</button>
             <a class="secondary-action" href="/easy">Open Setup QR</a>
           </div>
-          <div class="qr-frame" data-phone-qr>QR appears when a LAN phone link is available.</div>
+          <div class="qr-frame" data-phone-qr>QR appears when a phone link is available.</div>
+          <p><strong>Install this app.</strong> On iPhone or iPad, use Safari’s Share menu and choose Add to Home Screen.</p>
           <div class="peer-stage">
             <p class="eyebrow">Primary Peer</p>
             <h3 data-primary-peer-label>No remote peer yet</h3>
@@ -685,6 +720,7 @@ def build_app_page(mesh: SovereignMesh) -> str:
           <div class="route-list" data-route-list></div>
         </aside>
       </div>
+      </details>
     </section>
 
     <section id="setup" class="panel module" aria-label="OCP Easy Setup module">
@@ -695,7 +731,7 @@ def build_app_page(mesh: SovereignMesh) -> str:
         </div>
         <a class="open-link" href="/easy">Open setup details</a>
       </div>
-      <iframe title="OCP Easy Setup" src="/easy"></iframe>
+      <iframe title="OCP Easy Setup" src="/easy" loading="lazy"></iframe>
     </section>
 
     <section id="control" class="panel module" aria-label="OCP Control Deck module">
@@ -747,10 +783,13 @@ def build_app_page(mesh: SovereignMesh) -> str:
     const tabs = Array.from(document.querySelectorAll("[data-tab]"));
     const modules = Array.from(document.querySelectorAll(".module"));
     const activate = (name) => {{
-      tabs.forEach((tab) => tab.setAttribute("aria-selected", String(tab.dataset.tab === name)));
+      tabs.forEach((tab) => {{
+        if (tab.dataset.tab === name) tab.setAttribute("aria-current", "page");
+        else tab.removeAttribute("aria-current");
+      }});
       modules.forEach((module) => module.classList.toggle("active", module.id === name));
       if (window.location.hash !== "#" + name) {{
-        history.replaceState(null, "", name === "today" ? window.location.pathname : "#" + name);
+        history.replaceState(null, "", name === "today" ? window.location.pathname + window.location.search : "#" + name);
       }}
     }};
     tabs.forEach((tab) => tab.addEventListener("click", () => activate(tab.dataset.tab)));
@@ -758,6 +797,8 @@ def build_app_page(mesh: SovereignMesh) -> str:
     if (["today", "setup", "control", "protocol"].includes(initial)) activate(initial);
 
     const appEls = {{
+      coordinator: document.querySelector("[data-coordinator]"),
+      hostStatus: document.querySelector("[data-host-status]"),
       quality: document.querySelector("[data-app-quality-label]"),
       summary: document.querySelector("[data-app-summary]"),
       recovery: document.querySelector("[data-app-recovery-state]"),
@@ -784,7 +825,7 @@ def build_app_page(mesh: SovereignMesh) -> str:
     }};
     const renderQr = (url) => {{
       if (!appEls.qr) return;
-      appEls.qr.textContent = "QR appears when a LAN phone link is available.";
+      appEls.qr.textContent = "QR appears when a phone link is available.";
       if (!url || !(window.QRCode && typeof window.QRCode.toDataURL === "function")) return;
       window.QRCode.toDataURL(url, {{ margin: 1, width: 180 }}, (error, dataUrl) => {{
         if (error) {{
@@ -906,7 +947,7 @@ def build_app_page(mesh: SovereignMesh) -> str:
           const name = document.createElement("strong");
           name.textContent = "No peer routes yet";
           const status = document.createElement("span");
-          status.textContent = "Start Mesh Mode, connect another device, then press Activate Mesh.";
+          status.textContent = "Connect another OCP worker to add a peer route.";
           item.appendChild(name);
           item.appendChild(status);
           appEls.routeList.appendChild(item);
@@ -917,13 +958,17 @@ def build_app_page(mesh: SovereignMesh) -> str:
       try {{
         const payload = await fetchJson("/mesh/app/status");
         renderStatus(payload);
+        appEls.coordinator.dataset.state = "ready";
+        setText(appEls.hostStatus, "Coordinator connected");
         return payload;
       }} catch (error) {{
+        appEls.coordinator.dataset.state = "unreachable";
+        setText(appEls.hostStatus, "Coordinator unavailable");
         setText(appEls.summary, "Unable to refresh OCP app status: " + error.message);
         throw error;
       }}
     }};
-    document.querySelector("[data-refresh-status]")?.addEventListener("click", () => refreshAppStatus());
+    document.querySelector("[data-refresh-status]")?.addEventListener("click", () => refreshAppStatus().catch(() => {{}}));
     document.querySelector("[data-copy-phone-link]")?.addEventListener("click", async () => {{
       const value = withOperatorFragment(text(appEls.phone?.textContent, window.location.origin + "/app"));
       try {{
@@ -960,8 +1005,14 @@ def build_app_page(mesh: SovereignMesh) -> str:
         button.textContent = original;
       }}
     }});
-    document.querySelector("[data-run-best-device]")?.addEventListener("click", async () => {{
-      setText(appEls.summary, "Asking the scheduler which device should run a small OCP-controlled proof job...");
+    document.querySelector("[data-run-best-device]")?.addEventListener("click", async (event) => {{
+      const button = event.currentTarget;
+      const output = document.querySelector("[data-best-device-result]");
+      const jobLink = document.querySelector("[data-worker-job-link]");
+      document.querySelector("[data-worker-feedback]").hidden = false;
+      jobLink.hidden = true;
+      button.disabled = true;
+      setText(output, "Scheduling a proof job…");
       try {{
         const result = await fetchJson("/mesh/jobs/schedule", {{
           method: "POST",
@@ -971,7 +1022,7 @@ def build_app_page(mesh: SovereignMesh) -> str:
             allow_local: true,
             allow_remote: true,
             job: {{
-              kind: "shell",
+              kind: "shell.command",
               requirements: {{ capabilities: ["shell"] }},
               policy: {{ classification: "trusted", mode: "batch", secret_scopes: [] }},
               metadata: {{ control_flow: "app_home", demo_action: "run_best_device" }},
@@ -980,11 +1031,25 @@ def build_app_page(mesh: SovereignMesh) -> str:
           }})
         }});
         const decision = result.decision || result;
-        const target = decision.target_peer_id || decision.peer_id || "selected target";
-        setText(appEls.summary, "Scheduler selected " + target + " for this workload.");
-        await refreshAppStatus();
+        const targetId = decision.selected?.peer_id || decision.target_peer_id || decision.peer_id;
+        const coordinator = JSON.parse(document.querySelector("[data-ocp-app]").dataset.ocpApp);
+        const target = targetId === coordinator.node_id ? coordinator.display_name : targetId || "the selected worker";
+        let job = result.job || {{}};
+        setText(output, "Proof job " + (job.status || result.status) + " on " + target + ".");
+        if (decision.selected?.target_type === "local" && job.id) {{
+          const jobUrl = "/mesh/jobs/" + encodeURIComponent(job.id);
+          jobLink.href = jobUrl;
+          jobLink.hidden = false;
+          for (let attempt = 0; attempt < 12 && ["queued", "running", "retry_wait"].includes(job.status); attempt++) {{
+            await new Promise((resolve) => setTimeout(resolve, 500));
+            job = await fetchJson(jobUrl);
+            setText(output, "Proof job " + job.status.replaceAll("_", " ") + " on " + target + ".");
+          }}
+        }}
       }} catch (error) {{
-        setText(appEls.summary, "Run on Best Device failed: " + error.message);
+        setText(output, "Proof job update failed: " + error.message);
+      }} finally {{
+        button.disabled = false;
       }}
     }});
     document.querySelector("[data-replicate-proof-artifact]")?.addEventListener("click", async () => {{
@@ -1020,6 +1085,9 @@ def build_app_page(mesh: SovereignMesh) -> str:
       }}
     }});
     refreshAppStatus().catch(() => {{}});
+    document.addEventListener("visibilitychange", () => {{
+      if (document.visibilityState === "visible") refreshAppStatus().catch(() => {{}});
+    }});
 
     const preview = document.querySelector("[data-contract-preview]");
     const fetchButton = document.querySelector("[data-fetch-contract]");

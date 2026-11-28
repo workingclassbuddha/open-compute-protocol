@@ -7,8 +7,10 @@ from __future__ import annotations
 import argparse
 import errno
 import json
+import logging
 import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Event, Thread
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
@@ -232,7 +234,8 @@ def _bootstrap_mesh(args) -> SovereignMesh:
         or None,
     )
     mesh.network_bind_host = args.host
-    if str(os.environ.get("OCP_AUTO_REGISTER_WORKER") or "").strip().lower() in {"1", "true", "yes", "on"}:
+    register_worker = str(os.environ.get("OCP_AUTO_REGISTER_WORKER") or "").strip().lower()
+    if getattr(args, "run_default_worker", False) or register_worker in {"1", "true", "yes", "on"}:
         worker_id = (
             os.environ.get("OCP_AUTO_WORKER_ID")
             or ocp_startup.default_worker_id(args.node_id or mesh.node_id)
@@ -251,6 +254,15 @@ def _bootstrap_mesh(args) -> SovereignMesh:
     server_context["runtime"] = {"lattice": lattice, "registry": registry}
     server_context["ready"] = True
     return mesh
+
+
+def _run_default_worker(mesh: SovereignMesh, worker_id: str, stop: Event) -> None:
+    while not stop.is_set():
+        try:
+            mesh.run_worker_once(worker_id)
+        except Exception:
+            logging.exception("OCP default worker failed to process the queue")
+        stop.wait(2)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -272,15 +284,26 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--agent-id", default="ocp-control")
     parser.add_argument("--agent-name", default="OCP Control Plane")
     parser.add_argument("--session-id", default="ocp-control-session")
+    parser.add_argument("--run-default-worker", action="store_true", help="Process queued jobs with the local default worker.")
     args = parser.parse_args(argv)
 
     mesh = _bootstrap_mesh(args)
     httpd = build_http_server(mesh, host=args.host, port=args.port)
+    stop_worker = Event()
+    if args.run_default_worker:
+        worker_id = os.environ.get("OCP_AUTO_WORKER_ID") or ocp_startup.default_worker_id(mesh.node_id)
+        Thread(
+            target=_run_default_worker,
+            args=(mesh, worker_id, stop_worker),
+            name="ocp-default-worker",
+            daemon=True,
+        ).start()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        stop_worker.set()
         httpd.server_close()
     return 0
 

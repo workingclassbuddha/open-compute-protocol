@@ -331,7 +331,12 @@ class MeshExecutionService:
         requirements = dict(spec.get("requirements") or {})
         policy = self.mesh._normalize_policy(spec.get("policy") or policy)
         metadata["job_spec"] = spec
-        if not self.mesh._requirements_satisfied(requirements):
+        if kind == "browser.sha256":
+            worker = self.mesh._row_to_worker(self.mesh._get_worker_row(requirements.get("worker_id") or ""))
+            admitted = worker is not None and self.mesh._requirements_satisfied_for_worker(requirements, worker)
+        else:
+            admitted = self.mesh._requirements_satisfied(requirements)
+        if not admitted:
             job = self.mesh._store_job_row(
                 job_id=str(uuid.uuid4()),
                 request_id=request_id,

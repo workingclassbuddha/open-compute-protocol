@@ -4909,6 +4909,7 @@ class SovereignMesh:
             "python.inline": {"python"},
             "docker.container": {"docker"},
             "wasm.component": {"wasm"},
+            "browser.sha256": {"browser.sha256"},
         }.get(kind, set())
         capabilities = sorted(needs | default_caps)
         normalized_requirements = {
@@ -4916,6 +4917,9 @@ class SovereignMesh:
             "resources": resources,
             "placement": dict(job.get("placement") or metadata.get("placement") or {}),
         }
+        worker_id = str(requirements.get("worker_id") or "").strip()
+        if worker_id:
+            normalized_requirements["worker_id"] = worker_id
         retries = {
             "max_attempts": int(((metadata.get("retry_policy") or {}).get("max_attempts") or 1)),
         }
@@ -5117,6 +5121,8 @@ class SovereignMesh:
         }
 
     def _job_dispatch_mode(self, kind: str, job_body: dict) -> str:
+        if kind == "browser.sha256":
+            return "queued"
         metadata = self._normalize_job_metadata(job_body.get("metadata") or {})
         dispatch_mode = (
             job_body.get("dispatch_mode")
@@ -6025,6 +6031,13 @@ class SovereignMesh:
     def _requirements_satisfied_for_worker(self, requirements: dict, worker: dict) -> bool:
         needed = {str(item).strip() for item in (requirements.get("capabilities") or []) if str(item).strip()}
         available = set(worker.get("capabilities") or [])
+        required_worker = requirements.get("worker_id")
+        if required_worker and required_worker != worker.get("id"):
+            return False
+        if "browser.sha256" in available:
+            return bool(required_worker) and needed == {"browser.sha256"}
+        if "browser.sha256" in needed:
+            return False
         available.update(card["name"] for card in self.capability_cards() if card.get("available"))
         return needed.issubset(available)
 
@@ -6033,6 +6046,7 @@ class SovereignMesh:
         if worker is None:
             raise MeshPolicyError("worker not found")
         self._requeue_expired_queue_messages(limit=max(5, int(limit or 10)))
+        browser_worker = "browser.sha256" in worker.get("capabilities", [])
         with self._conn() as conn:
             rows = conn.execute(
                 """
@@ -6043,10 +6057,13 @@ class SovereignMesh:
                   AND mesh_queue_messages.status='queued'
                   AND mesh_queue_messages.available_at <= ?
                   AND mesh_jobs.status IN ('queued', 'retry_wait')
+                  AND ((? AND mesh_jobs.kind='browser.sha256'
+                           AND json_extract(mesh_jobs.requirements, '$.worker_id')=?)
+                       OR (NOT ? AND mesh_jobs.kind<>'browser.sha256'))
                 ORDER BY mesh_queue_messages.available_at ASC, mesh_queue_messages.updated_at ASC
                 LIMIT ?
                 """,
-                (self.node_id, _utcnow(), max(1, int(limit)) * 4),
+                (self.node_id, _utcnow(), browser_worker, worker_id, browser_worker, max(1, int(limit)) * 4),
             ).fetchall()
         jobs = []
         for row in rows:
@@ -6072,6 +6089,8 @@ class SovereignMesh:
         if not candidates:
             return {"status": "idle", "reason": "no_jobs", "worker": worker}
         job = candidates[0]
+        if not self._requirements_satisfied_for_worker(job.get("requirements") or {}, worker):
+            return {"status": "idle", "reason": "requirements_unmet", "worker": worker}
         queue_message = self._queue_message_for_job(job["id"])
         if job["status"] not in {"queued", "retry_wait"} or queue_message.get("status") != "queued":
             return {"status": "idle", "reason": "job_unavailable", "worker": worker, "job": job}
@@ -6087,6 +6106,13 @@ class SovereignMesh:
             ttl_seconds=ack_deadline_seconds,
             metadata={"worker_id": worker_id, "attempt_number": attempt_number},
         )
+        if job["kind"] == "browser.sha256":
+            executor_context = {"execution_runtime": "browser"}
+        else:
+            executor_context = {
+                "executor_device_profile": dict(self.device_profile),
+                "executor_sync_policy": self._device_profile_sync_policy(self.device_profile),
+            }
         now = _utcnow()
         with self._conn() as conn:
             conn.execute(
@@ -6108,8 +6134,7 @@ class SovereignMesh:
                             "claimed_from_status": job["status"],
                             "queue_message_id": queue_message.get("id") or "",
                             "resumed_from_checkpoint_ref": resume_checkpoint_ref,
-                            "executor_device_profile": dict(self.device_profile),
-                            "executor_sync_policy": self._device_profile_sync_policy(self.device_profile),
+                            **executor_context,
                         }
                     ),
                     now,

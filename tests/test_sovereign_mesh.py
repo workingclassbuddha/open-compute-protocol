@@ -5151,6 +5151,45 @@ class SovereignMeshTests(unittest.TestCase):
         self.assertIn("/mesh/control/stream", probe.payload)
         self.assertIn("/mesh/notifications", probe.payload)
 
+    def test_browser_dispatch_only_claims_the_selected_workers_job(self):
+        from hashlib import sha256
+
+        from server_browser_dispatch import dispatch_browser_job
+
+        mesh = self.make_stack("browser").mesh
+        receiver = dispatch_browser_job(mesh, {"action": "register"})
+        other = dispatch_browser_job(mesh, {"action": "register"})
+        mesh.register_worker(worker_id="desktop-worker", capabilities=["shell"])
+        for _ in range(5):
+            mesh.submit_local_job({"kind": "shell.command", "payload": {"command": "echo desktop"}})
+        text = "run on the selected browser"
+        submitted = dispatch_browser_job(mesh, {"action": "send", "worker_id": receiver["worker_id"], "text": text})
+        self.assertEqual(submitted["status"], "queued")
+        self.assertEqual(dispatch_browser_job(mesh, {"action": "receive", **other})["status"], "idle")
+        forced = mesh.claim_next_job("desktop-worker", job_id=submitted["job_id"])
+        self.assertEqual(forced["reason"], "requirements_unmet")
+
+        claimed = dispatch_browser_job(mesh, {"action": "receive", **receiver})
+        self.assertEqual(claimed["job_id"], submitted["job_id"])
+        self.assertEqual(claimed["text"], text)
+        fingerprint = sha256(text.encode()).hexdigest()
+        finish = {"action": "finish", **receiver, **claimed, "fingerprint": fingerprint}
+        self.assertEqual(dispatch_browser_job(mesh, finish)["status"], "completed")
+        self.assertEqual(dispatch_browser_job(mesh, finish)["status"], "completed")
+        self.assertEqual(
+            dispatch_browser_job(mesh, {"action": "status", "job_id": claimed["job_id"]}),
+            {"status": "completed", "worker_id": receiver["worker_id"], "fingerprint": fingerprint},
+        )
+        job = mesh.get_job(claimed["job_id"])
+        self.assertEqual(job["queue"]["status"], "acked")
+        self.assertEqual(job["attempts"][0]["metadata"]["execution_runtime"], "browser")
+        self.assertNotIn("executor_device_profile", job["attempts"][0]["metadata"])
+
+        pending = dispatch_browser_job(mesh, {"action": "send", "worker_id": receiver["worker_id"], "text": text})
+        dispatch_browser_job(mesh, {"action": "stop", **receiver})
+        status = dispatch_browser_job(mesh, {"action": "status", "job_id": pending["job_id"]})
+        self.assertEqual(status["status"], "cancelled")
+
     def test_server_app_page_handler_returns_unified_phone_shell(self):
         alpha = self.make_stack("alpha")
         server.server_context["mesh"] = alpha.mesh
@@ -5161,7 +5200,10 @@ class SovereignMeshTests(unittest.TestCase):
         self.assertEqual(probe.code, 200)
         self.assertEqual(probe.content_type, "text/html; charset=utf-8")
         self.assertIn("OCP App", probe.payload)
-        self.assertIn("One app for the mesh.", probe.payload)
+        self.assertIn("Where should the job run?", probe.payload)
+        self.assertIn('href="/device">Run on This Device', probe.payload)
+        self.assertIn('href="/device/dispatch">Send or Receive a Job', probe.payload)
+        self.assertIn("Mesh status and diagnostics", probe.payload)
         self.assertIn("Mission Control on your phone", probe.payload)
         self.assertIn("Setup Details", probe.payload)
         self.assertIn("Advanced Control", probe.payload)
@@ -6960,9 +7002,9 @@ class SovereignMeshTests(unittest.TestCase):
 
         self.assertEqual(content_type, "text/html; charset=utf-8")
         self.assertIn("OCP App", markup)
-        self.assertIn("One app for the mesh.", markup)
+        self.assertIn("Where should the job run?", markup)
         self.assertIn("Mission Control on your phone", markup)
-        self.assertIn("OCP Today", markup)
+        self.assertIn('aria-label="Jobs"', markup)
         self.assertIn("Activate Mesh", markup)
         self.assertIn("Run on Best Device", markup)
         self.assertIn("Replicate Proof Artifact", markup)

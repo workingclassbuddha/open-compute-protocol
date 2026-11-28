@@ -212,6 +212,8 @@ def _next_actions(
     latest_proof: dict[str, Any],
 ) -> list[str]:
     actions = [str(item) for item in list(autonomic.get("recommended_actions") or []) if str(item or "").strip()]
+    if connectivity.get("sharing_mode") == "private_proxy":
+        actions = [action for action in actions if "OCP_HOST=0.0.0.0" not in action]
     pending_count = int(approvals.get("pending_count") or 0)
     if pending_count:
         actions.insert(0, f"Review {pending_count} pending approval(s).")
@@ -583,6 +585,9 @@ def _setup_projection(
         label = "Route needs repair"
         blocking_issue = "One or more peer routes are stale or unreachable."
         next_fix = _route_fix(route_health)
+    elif sharing_mode == "private_proxy" and not peer_count:
+        label = "Private console ready"
+        next_fix = "Use Run on Best Device to test the Mac worker from this console."
     elif sharing_mode == "local" and not peer_count:
         status = "local_only"
         label = "Local only"
@@ -805,6 +810,9 @@ def build_app_status(mesh: SovereignMesh) -> dict[str, Any]:
         )
     )
     connectivity = dict(_safe({"status": "unknown", "lan_urls": [], "share_advice": ""}, mesh.connectivity_diagnostics, limit=24))
+    if connectivity.get("sharing_mode") == "local" and os.environ.get("OCP_PRIVATE_OPERATOR_PROXY") == "1":
+        connectivity["sharing_mode"] = "private_proxy"
+        connectivity["share_advice"] = "Open the phone link on a device connected to your private network."
     peers = dict(_safe({"peers": [], "count": 0}, mesh.list_peers, limit=12))
     missions = dict(_safe({"missions": []}, mesh.list_missions, limit=12))
     workers = dict(_safe({"workers": [], "count": 0}, mesh.list_workers, limit=24))

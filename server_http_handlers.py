@@ -11,6 +11,7 @@ from server_app_history import (
     record_app_status_sample as _record_app_status_sample,
 )
 from server_app_status import build_app_status as _build_app_status
+from server_browser_dispatch import dispatch_browser_job, render_browser_dispatch_page
 from server_artifacts import (
     get_artifact_from_path as _get_artifact_from_path_impl,
     list_artifacts as _list_artifacts_impl,
@@ -36,6 +37,7 @@ from server_connect import (
 from server_contract import build_contract_snapshot as _build_contract_snapshot, validate_route_request as _validate_route_request
 from server_control import handle_control_stream as _handle_control_stream_impl
 from server_control_page import build_control_page as _build_control_page
+from server_device_jobs import render_device_jobs_page
 from server_missions import (
     cancel_job as _cancel_job_impl,
     cancel_mission as _cancel_mission_impl,
@@ -223,6 +225,15 @@ class OCPRouteHandlerMixin:
 
     def _handle_app_page(self):
         self._send_html(_build_app_page(self._mesh()))
+
+    def _handle_device_jobs_page(self):
+        self._send_html(render_device_jobs_page())
+
+    def _handle_browser_dispatch_page(self):
+        self._send_html(render_browser_dispatch_page())
+
+    def _handle_browser_dispatch(self, data):
+        self._send_json(dispatch_browser_job(self._mesh(), data))
 
     def _handle_app_manifest(self):
         self._send_manifest_json(_build_app_manifest(self._mesh()))
