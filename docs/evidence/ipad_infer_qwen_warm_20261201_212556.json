@@ -1,0 +1,41 @@
+{
+  "at": "2026-12-01T14:25:56.802753+00:00",
+  "runs": [
+    {
+      "model": "Qwen3.5-0.8B-q4f16_1-MLC",
+      "worker_id": "browser-<redacted>",
+      "device_kind": "ipad",
+      "round_trip_s": 14.437917541945353,
+      "text": "<think>\n\n</think>\n\nA tablet can help a laptop with computation by providing faster processing speeds and easier access to the internet, allowing users to perform complex calculations and access more powerful hardware resources.",
+      "usage": {
+        "completion_tokens": 34,
+        "prompt_tokens": 38
+      },
+      "timings": {
+        "cached": true,
+        "decode_tokens_per_s": 3.1618281115262996,
+        "generate_ms": 13220.0,
+        "load_ms": 0.0,
+        "prefill_tokens_per_s": 13.698630136986301
+      },
+      "mac_cpu_percent_mean": 27.224999999999998,
+      "mac_cpu_samples": 6
+    }
+  ],
+  "worker_device": {
+    "user_agent": "Mozilla/5.0 (iPad; CPU OS 27_2_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/158.0.8127.35 Mobile/15E148 Safari/604.1",
+    "platform": "iPad",
+    "gpu_vendor": "apple",
+    "gpu_architecture": "apple",
+    "gpu_description": "apple",
+    "page_version": "2d58a55f3a5a",
+    "logical_cpus": 8,
+    "screen_width": 820,
+    "screen_height": 1180,
+    "max_touch_points": 5,
+    "max_buffer_mb": 1024,
+    "webgpu": true,
+    "shader_f16": true,
+    "persistent_storage": false
+  }
+}

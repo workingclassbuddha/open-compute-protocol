@@ -4911,6 +4911,7 @@ class SovereignMesh:
             "wasm.component": {"wasm"},
             "browser.sha256": {"browser.sha256"},
             "ai.vector_rank": {"ai.vector_rank"},
+            "ai.generate": {"ai.generate"},
             "automation.inbox_sha256": {"automation.inbox_sha256"},
         }.get(kind, set())
         capabilities = sorted(needs | default_caps)
@@ -5123,7 +5124,7 @@ class SovereignMesh:
         }
 
     def _job_dispatch_mode(self, kind: str, job_body: dict) -> str:
-        if kind in {"browser.sha256", "ai.vector_rank", "automation.inbox_sha256"}:
+        if kind in {"browser.sha256", "ai.vector_rank", "ai.generate", "automation.inbox_sha256"}:
             return "queued"
         metadata = self._normalize_job_metadata(job_body.get("metadata") or {})
         dispatch_mode = (
@@ -6036,7 +6037,7 @@ class SovereignMesh:
         required_worker = requirements.get("worker_id")
         if required_worker and required_worker != worker.get("id"):
             return False
-        if needed & {"browser.sha256", "ai.vector_rank", "automation.inbox_sha256"}:
+        if needed & {"browser.sha256", "ai.vector_rank", "ai.generate", "automation.inbox_sha256"}:
             return bool(required_worker) and needed.issubset(available)
         if "browser.sha256" in available:
             return False
@@ -6059,9 +6060,9 @@ class SovereignMesh:
                   AND mesh_queue_messages.status='queued'
                   AND mesh_queue_messages.available_at <= ?
                   AND mesh_jobs.status IN ('queued', 'retry_wait')
-                  AND ((? AND mesh_jobs.kind IN ('browser.sha256', 'ai.vector_rank')
+                  AND ((? AND mesh_jobs.kind IN ('browser.sha256', 'ai.vector_rank', 'ai.generate')
                            AND json_extract(mesh_jobs.requirements, '$.worker_id')=?)
-                       OR (NOT ? AND mesh_jobs.kind NOT IN ('browser.sha256', 'ai.vector_rank', 'automation.inbox_sha256'))
+                       OR (NOT ? AND mesh_jobs.kind NOT IN ('browser.sha256', 'ai.vector_rank', 'ai.generate', 'automation.inbox_sha256'))
                        OR (NOT ? AND mesh_jobs.kind IN ('ai.vector_rank', 'automation.inbox_sha256')
                            AND json_extract(mesh_jobs.requirements, '$.worker_id')=?))
                 ORDER BY mesh_queue_messages.available_at ASC, mesh_queue_messages.updated_at ASC

@@ -5239,6 +5239,138 @@ class SovereignMeshTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "finite numbers"):
             dispatch_browser_job(mesh, {**request, "query": [float("nan"), 0, 0]})
 
+    def test_generate_jobs_need_a_webgpu_receiver_and_verify_the_model(self):
+        import time
+        from server_browser_dispatch import PAGE_VERSION, dispatch_browser_job
+
+        mesh = self.make_stack("generate").mesh
+        plain = dispatch_browser_job(mesh, {"action": "register", "logical_cpus": 8})
+        request = {
+            "action": "submit_generate",
+            "model": "Qwen3.5-0.8B-q4f16_1-MLC",
+            "messages": [{"role": "user", "content": "Reply with ok"}],
+            "max_tokens": 16,
+        }
+        with self.assertRaisesRegex(Exception, "No online browser worker"):
+            dispatch_browser_job(mesh, request)
+
+        ipad = {
+            "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15",
+            "max_touch_points": 5, "logical_cpus": 8, "webgpu": True, "shader_f16": True,
+            "gpu_vendor": "apple", "unexpected": "dropped",
+        }
+        described = dispatch_browser_job(mesh, {"action": "describe", **plain, "device": ipad})
+        self.assertIn("ai.generate", described["capabilities"])
+        self.assertEqual(described["page_version"], PAGE_VERSION)
+        worker = mesh._row_to_worker(mesh._get_worker_row(plain["worker_id"]))
+        self.assertEqual(worker["metadata"]["device_kind"], "ipad")
+        self.assertNotIn("unexpected", worker["metadata"]["device"])
+        self.assertIn("ipad", worker["labels"])
+
+        with self.assertRaisesRegex(ValueError, "model must be one of"):
+            dispatch_browser_job(mesh, {**request, "model": "anything-else"})
+        with self.assertRaisesRegex(ValueError, "disabled for browser workers"):
+            dispatch_browser_job(mesh, {**request, "model": "gemma-4-E2B-it-q4f16_1-MLC"})
+        with self.assertRaisesRegex(ValueError, "last message"):
+            dispatch_browser_job(mesh, {**request, "messages": [{"role": "assistant", "content": "x"}]})
+
+        started = time.monotonic()
+        idle = dispatch_browser_job(mesh, {"action": "receive", **plain, "wait_seconds": 0.4})
+        self.assertEqual(idle, {"status": "idle", "page_version": PAGE_VERSION})
+        self.assertGreaterEqual(time.monotonic() - started, 0.35)
+
+        placed = dispatch_browser_job(mesh, request)
+        self.assertEqual((placed["runtime"], placed["device_kind"], placed["warm"]), ("browser-webgpu", "ipad", False))
+        claim = dispatch_browser_job(mesh, {"action": "receive", **plain, "wait_seconds": 5})
+        self.assertEqual(claim["kind"], "ai.generate")
+        self.assertEqual(claim["messages"], request["messages"])
+        delivery = {**plain, "job_id": claim["job_id"], "attempt_id": claim["attempt_id"]}
+        dispatch_browser_job(mesh, {"action": "progress", **delivery, "stage": "loading", "fraction": 0.5, "text": "50%"})
+        status = dispatch_browser_job(mesh, {"action": "status", "job_id": placed["job_id"]})
+        self.assertEqual(status["progress"]["fraction"], 0.5)
+
+        result = {
+            "action": "finish", **delivery, "text": "ok",
+            "usage": {"prompt_tokens": 12, "completion_tokens": 2},
+            "timings": {"load_ms": 900.0, "decode_tokens_per_s": 31.5, "cached": False, "bogus": 1},
+        }
+        with self.assertRaisesRegex(ValueError, "different model"):
+            dispatch_browser_job(mesh, {**result, "model": "gemma-4-E2B-it-q4f16_1-MLC"})
+        self.assertEqual(dispatch_browser_job(mesh, {**result, "model": request["model"]})["status"], "completed")
+        done = dispatch_browser_job(mesh, {"action": "status", "job_id": placed["job_id"]})
+        self.assertEqual(done["text"], "ok")
+        self.assertEqual(done["timings"]["decode_tokens_per_s"], 31.5)
+        self.assertNotIn("bogus", done["timings"])
+        self.assertTrue(dispatch_browser_job(mesh, request)["warm"])
+
+    def test_host_pressure_needs_sustained_load_and_holds_before_recovering(self):
+        from mesh_helpers.host_pressure import HostPressureMonitor, assess
+
+        calm = {"memory_pressure": "normal", "swap_used_ratio": 0.2, "memory_free_percent": 60, "load_per_cpu": 0.2}
+        hot = {**calm, "memory_pressure": "warn", "swap_used_ratio": 0.95, "memory_free_percent": 12}
+        self.assertEqual(assess(calm), [])
+        self.assertEqual(assess(hot), ["memory_pressure_warn", "swap_nearly_full"])
+        self.assertIn("battery_low", assess({**calm, "on_battery": True, "battery_percent": 15}))
+
+        now = [0.0]
+        monitor = HostPressureMonitor(enter_after=3, exit_after=2, min_hold_seconds=60, clock=lambda: now[0])
+        for _ in range(2):
+            self.assertEqual(monitor.observe(hot)["state"], "nominal")
+        self.assertEqual(monitor.observe(calm)["state"], "nominal")  # a blip resets the streak
+        for _ in range(2):
+            monitor.observe(hot)
+        self.assertEqual(monitor.observe(hot)["state"], "pressured")
+        now[0] = 10.0
+        for _ in range(3):
+            self.assertEqual(monitor.observe(calm)["state"], "pressured")  # held for min_hold_seconds
+        now[0] = 70.0
+        snapshot = monitor.observe(calm)
+        self.assertEqual(snapshot["state"], "nominal")
+        self.assertEqual([t["to"] for t in snapshot["transitions"]], ["pressured", "nominal"])
+
+    def test_offload_router_explains_modes_and_keeps_small_jobs_local(self):
+        from mesh_helpers.host_pressure import HostPressureMonitor
+        from mesh_helpers.offload_router import OffloadRouter
+        from server_browser_dispatch import dispatch_browser_job
+
+        mesh = self.make_stack("offload").mesh
+        hot = {"memory_pressure": "critical", "swap_used_ratio": 0.99, "memory_free_percent": 5}
+        monitor = HostPressureMonitor(sampler=lambda: hot, enter_after=1, min_interval_seconds=0)
+        router = OffloadRouter(mesh, dispatch_browser_job, monitor, Path(mesh.workspace_root) / "offload",
+                               ollama_url="http://127.0.0.1:9")
+        vectors = {"kind": "ai.vector_rank", "query": [1, 0], "candidates": [[1, 0], [0, 1]]}
+        generate = {"kind": "ai.generate", "model": "Qwen3.5-0.8B-q4f16_1-MLC",
+                    "messages": [{"role": "user", "content": "hi"}], "max_tokens": 8}
+
+        self.assertEqual(router.mode, "adaptive")
+        local = router.run(vectors)
+        self.assertEqual(local["placement"], "local")
+        self.assertIn("no capable device is receiving", local["decision"]["reasons"])
+        self.assertEqual(router.run(generate)["status"], "unavailable")
+
+        ipad = dispatch_browser_job(mesh, {"action": "register", "device": {"webgpu": True, "shader_f16": True,
+                                                                           "user_agent": "iPad"}})
+        small = router.run(vectors)
+        self.assertEqual(small["placement"], "local")
+        self.assertTrue(any("too small" in reason for reason in small["decision"]["reasons"]))
+        remote = router.run(generate)
+        self.assertEqual((remote["placement"], remote["decision"]["worker"]["worker_id"]), ("remote", ipad["worker_id"]))
+        self.assertIn("this node has no local runtime for the job", remote["decision"]["reasons"])
+
+        router.set_mode("maximum")
+        self.assertEqual(router.run(vectors)["placement"], "remote")
+        self.assertEqual(router.run({**vectors, "private": True})["placement"], "local")
+        router.set_mode("independent")
+        self.assertEqual(router.run(generate)["status"], "unavailable")
+        with self.assertRaisesRegex(ValueError, "mode must be"):
+            router.set_mode("turbo")
+
+        stopped = router.stop_all()
+        self.assertEqual(stopped["count"], 2)
+        self.assertEqual(router.status()["mode"], "independent")
+        log = (Path(mesh.workspace_root) / "offload" / "offload_decisions.jsonl").read_text().splitlines()
+        self.assertTrue(any('"stop_all"' in line for line in log))
+
     def test_inbox_runs_without_submit_and_replays_only_missed_live_output(self):
         import hashlib
         from mesh_execution.inbox import INBOX_HASH, Inbox

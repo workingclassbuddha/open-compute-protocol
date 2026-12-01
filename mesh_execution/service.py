@@ -11,6 +11,7 @@ from mesh_protocol import MeshPolicyError
 
 from .inbox import INBOX_HASH, INBOX_PROGRESS
 from .vector_rank import VECTOR_RANK, rank_vectors, validate_vectors
+from .text_generate import TEXT_GENERATE, validate_request as validate_generate_request
 
 
 class MeshExecutionService:
@@ -338,7 +339,9 @@ class MeshExecutionService:
             validate_vectors((job_body.get("payload") or {}).get("query"), (job_body.get("payload") or {}).get("candidates"))
         if kind == INBOX_HASH and (peer_id != self.mesh.node_id or getattr(self.mesh, "inbox", None) is None):
             raise MeshPolicyError("Inbox jobs require a locally enabled inbox.")
-        if kind in {"browser.sha256", VECTOR_RANK, INBOX_HASH}:
+        if kind == TEXT_GENERATE:
+            validate_generate_request(job_body.get("payload") or {})
+        if kind in {"browser.sha256", VECTOR_RANK, TEXT_GENERATE, INBOX_HASH}:
             worker = self.mesh._row_to_worker(self.mesh._get_worker_row(requirements.get("worker_id") or ""))
             admitted = worker is not None and self.mesh._requirements_satisfied_for_worker(requirements, worker)
         else:

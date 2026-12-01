@@ -52,3 +52,6 @@ env/
 .idea/
 *.swp
 *.swo
+
+# Fetched third-party browser bundles (scripts/fetch_webllm.py)
+vendor/

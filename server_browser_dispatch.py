@@ -10,16 +10,25 @@ import json
 import re
 import secrets
 from threading import Lock
+import time
 
 from mesh_protocol import MeshPolicyError
+from mesh_execution.text_generate import (
+    MODELS, TEXT_GENERATE, describe_device_kind, device_can_generate, sanitize_device,
+    validate_request as validate_generate_request, validate_result as validate_generate_result,
+)
 from mesh_execution.vector_rank import VECTOR_RANK, validate_ranking, validate_vectors
 from server_browser_client import build_browser_client_script
 from server_device_jobs import SHA256_WORKER_SCRIPT
 
 
 JOB_KIND = "browser.sha256"
+BROWSER_KINDS = {JOB_KIND, VECTOR_RANK, TEXT_GENERATE}
 MAX_TEXT_BYTES = 16384
 READY_FOR = timedelta(seconds=20)
+MAX_WAIT_SECONDS = 12
+CLAIM_INTERVAL_SECONDS = 0.2
+GENERATE_LEASE_SECONDS = 180
 FINISH_LOCK = Lock()
 
 
@@ -48,9 +57,39 @@ def _receiver(mesh, data):
 
 def _browser_job(mesh, job_id):
     job = mesh.get_job(str(job_id or ""))
-    if job.get("kind") not in {JOB_KIND, VECTOR_RANK}:
+    if job.get("kind") not in BROWSER_KINDS:
         raise MeshPolicyError("Browser job not found.")
     return job
+
+
+def _capabilities(device):
+    capabilities = [JOB_KIND, VECTOR_RANK]
+    if device_can_generate(device):
+        capabilities.append(TEXT_GENERATE)
+    return capabilities
+
+
+def _resources(device, cpu=None):
+    cpu = device.get("logical_cpus", cpu)
+    resources = {"cpu": int(cpu)} if type(cpu) in (int, float) and 1 <= cpu <= 128 else {}
+    if type(device.get("device_memory_gb")) in (int, float):
+        resources["memory_mib"] = int(device["device_memory_gb"] * 1024)
+    return resources
+
+
+def _describe(mesh, worker, device):
+    metadata = dict(worker["metadata"])
+    metadata["device"] = device
+    metadata["loaded_model"] = ""  # a (re)described page starts without a loaded engine
+    metadata["device_kind"] = describe_device_kind(device)
+    return mesh.register_worker(
+        worker_id=worker["id"],
+        capabilities=_capabilities(device),
+        resources=_resources(device, worker["resources"].get("cpu")),
+        labels=sorted({"browser", metadata["device_kind"]}),
+        metadata=metadata,
+        status="active",
+    )
 
 
 def _submit_vector(mesh, data):
@@ -102,23 +141,141 @@ def _submit_vector(mesh, data):
     return {"job_id": result["job"]["id"], "status": result["status"], **placement}
 
 
+def _submit_generate(mesh, data):
+    request = validate_generate_request(data)
+    required_worker = data.get("worker_id")
+    candidates = []
+    for worker in mesh.list_workers(limit=100)["workers"]:
+        if required_worker and worker["id"] != required_worker:
+            continue
+        if TEXT_GENERATE not in worker["capabilities"] or not _is_receiving(worker):
+            continue
+        busy = mesh._worker_active_attempts(worker["id"]) >= worker["max_concurrent_jobs"]
+        warm = worker["metadata"].get("loaded_model") == request["model"]
+        candidates.append((busy, not warm, worker["last_heartbeat_at"] and -datetime.fromisoformat(
+            worker["last_heartbeat_at"]).timestamp(), worker["id"], worker))
+    if not candidates:
+        raise MeshPolicyError("No online browser worker can run on-device generation. Open /device/dispatch on a WebGPU device.")
+    worker = min(candidates)[-1]
+    placement = {
+        "worker_id": worker["id"], "runtime": "browser-webgpu",
+        "device_kind": worker["metadata"].get("device_kind", "browser"),
+        "warm": worker["metadata"].get("loaded_model") == request["model"],
+    }
+    result = mesh.submit_local_job({
+        "kind": TEXT_GENERATE,
+        "requirements": {"worker_id": worker["id"]},
+        "metadata": {"generate_placement": placement},
+        "policy": {"classification": "trusted", "mode": "batch"},
+        "queue_policy": {"ack_deadline_seconds": GENERATE_LEASE_SECONDS, "max_attempts": 1},
+        "payload": request,
+    })
+    return {"job_id": result["job"]["id"], "status": result["status"], **placement}
+
+
+def _job_status(mesh, data):
+    job = _browser_job(mesh, data.get("job_id"))
+    worker_id = job["requirements"]["worker_id"]
+    placement = job["metadata"].get("vector_placement") or job["metadata"].get("generate_placement") or {}
+    browser = job["kind"] in (JOB_KIND, TEXT_GENERATE) or placement.get("runtime") == "browser"
+    if browser and job["status"] == "queued" and not _is_receiving(_browser_worker(mesh, worker_id)):
+        # An abandoned foreground session cannot accept its queued work.
+        job = mesh.cancel_job(job["id"], reason="browser_receiver_offline")
+    result = {"status": job["status"], "worker_id": worker_id, **placement}
+    if job["kind"] == TEXT_GENERATE and job["status"] in ("running", "resuming"):
+        attempt = next((a for a in job["attempts"] if a["id"] == job["metadata"].get("current_attempt_id")), None)
+        if attempt:
+            result["progress"] = attempt["metadata"].get("progress", {})
+    if job["status"] == "completed":
+        artifact = mesh.get_artifact(job["result_ref"]["id"])
+        payload = json.loads(base64.b64decode(artifact["content_base64"]))
+        if job["kind"] == TEXT_GENERATE:
+            result.update({key: payload[key] for key in ("text", "model", "usage", "timings") if key in payload})
+        else:
+            field = "ranking" if job["kind"] == VECTOR_RANK else "fingerprint"
+            result[field] = payload[field]
+    return result
+
+
+def _receive(mesh, worker, data):
+    wait = data.get("wait_seconds", 0)
+    wait = min(MAX_WAIT_SECONDS, wait) if type(wait) in (int, float) and wait > 0 else 0
+    deadline = time.monotonic() + wait
+    while True:
+        with FINISH_LOCK:
+            claim = mesh.claim_next_job(worker["id"], ttl_seconds=60)
+        if claim["status"] == "claimed" or time.monotonic() >= deadline:
+            break
+        time.sleep(CLAIM_INTERVAL_SECONDS)
+    if claim["status"] != "claimed":
+        return {"status": "idle", "page_version": PAGE_VERSION}
+    job = claim["job"]
+    payload = job["payload_inline"]
+    if job["kind"] == VECTOR_RANK:
+        fields = ("query", "candidates")
+    elif job["kind"] == TEXT_GENERATE:
+        fields = tuple(key for key in ("model", "messages", "max_tokens", "temperature", "seed") if key in payload)
+        mesh.heartbeat_job_attempt(claim["attempt"]["id"], ttl_seconds=GENERATE_LEASE_SECONDS)
+    else:
+        fields = ("text",)
+    return {
+        "status": "claimed", "job_id": job["id"], "attempt_id": claim["attempt"]["id"],
+        "kind": job["kind"], "page_version": PAGE_VERSION, **{key: payload[key] for key in fields},
+    }
+
+
+def _owned_attempt(mesh, worker, data):
+    job = _browser_job(mesh, data.get("job_id"))
+    attempt_id = str(data.get("attempt_id") or "")
+    if job["requirements"]["worker_id"] != worker["id"]:
+        raise MeshPolicyError("This browser does not own that job.")
+    attempt = next((item for item in job["attempts"] if item["id"] == attempt_id), None)
+    if attempt is None or attempt["worker_id"] != worker["id"]:
+        raise MeshPolicyError("Invalid browser job attempt.")
+    return job, attempt
+
+
+def _progress(mesh, worker, data):
+    job, attempt = _owned_attempt(mesh, worker, data)
+    if attempt["status"] not in ("claimed", "running"):
+        raise MeshPolicyError("The browser job attempt has expired.")
+    stage = data.get("stage") if data.get("stage") in ("loading", "generating") else "loading"
+    fraction = data.get("fraction")
+    progress = {"stage": stage, "at": datetime.now(timezone.utc).isoformat()}
+    if type(fraction) in (int, float) and 0 <= fraction <= 1:
+        progress["fraction"] = round(float(fraction), 4)
+    if isinstance(data.get("text"), str):
+        progress["text"] = data["text"][:200]
+    mesh.heartbeat_job_attempt(attempt["id"], ttl_seconds=GENERATE_LEASE_SECONDS, metadata={"progress": progress})
+    mesh.heartbeat_worker(worker["id"])
+    return {"status": "running"}
+
+
 def dispatch_browser_job(mesh, data):
     action = data.get("action")
     if action == "register":
         token = secrets.token_urlsafe(32)
-        cpu = data.get("logical_cpus")
-        resources = {"cpu": cpu} if type(cpu) is int and 1 <= cpu <= 128 else {}
+        device = sanitize_device(data.get("device"))
         worker = mesh.register_worker(
             worker_id="browser-" + secrets.token_urlsafe(18),
-            capabilities=[JOB_KIND, VECTOR_RANK],
-            resources=resources,
-            labels=["browser"],
-            metadata={"receiver_token_sha256": hashlib.sha256(token.encode()).hexdigest()},
+            capabilities=_capabilities(device),
+            resources=_resources(device, data.get("logical_cpus")),
+            labels=sorted({"browser", describe_device_kind(device)}) if device else ["browser"],
+            metadata={
+                "receiver_token_sha256": hashlib.sha256(token.encode()).hexdigest(),
+                **({"device": device, "device_kind": describe_device_kind(device)} if device else {}),
+            },
         )
         return {"worker_id": worker["id"], "receiver_token": token}
 
     if action == "submit_vector":
         return _submit_vector(mesh, data)
+
+    if action == "submit_generate":
+        return _submit_generate(mesh, data)
+
+    if action == "models":
+        return {"models": [{"id": key, **value} for key, value in MODELS.items()]}
 
     if action == "send":
         worker = _browser_worker(mesh, data.get("worker_id"))
@@ -137,22 +294,9 @@ def dispatch_browser_job(mesh, data):
         return {"job_id": result["job"]["id"], "status": result["status"]}
 
     if action == "status":
-        job = _browser_job(mesh, data.get("job_id"))
-        worker_id = job["requirements"]["worker_id"]
-        placement = job["metadata"].get("vector_placement") or {}
-        browser = job["kind"] == JOB_KIND or placement.get("runtime") == "browser"
-        if browser and job["status"] == "queued" and not _is_receiving(_browser_worker(mesh, worker_id)):
-            # An abandoned foreground session cannot accept its queued work.
-            job = mesh.cancel_job(job["id"], reason="browser_receiver_offline")
-        result = {"status": job["status"], "worker_id": worker_id, **placement}
-        if job["status"] == "completed":
-            artifact = mesh.get_artifact(job["result_ref"]["id"])
-            payload = json.loads(base64.b64decode(artifact["content_base64"]))
-            field = "ranking" if job["kind"] == VECTOR_RANK else "fingerprint"
-            result[field] = payload[field]
-        return result
+        return _job_status(mesh, data)
 
-    if action not in ("receive", "finish", "stop", "resume"):
+    if action not in ("receive", "finish", "stop", "resume", "describe", "progress"):
         raise MeshPolicyError("Unknown browser dispatch action.")
     worker = _receiver(mesh, data)
     if action in ("stop", "resume"):
@@ -160,46 +304,44 @@ def dispatch_browser_job(mesh, data):
         with FINISH_LOCK:
             mesh.heartbeat_worker(worker["id"], status=status)
         return {"status": status}
-    if action == "receive":
+    if action == "describe":
         with FINISH_LOCK:
-            claim = mesh.claim_next_job(worker["id"], ttl_seconds=60)
-        if claim["status"] != "claimed":
-            return {"status": "idle"}
-        job = claim["job"]
-        payload = job["payload_inline"]
-        fields = ("query", "candidates") if job["kind"] == VECTOR_RANK else ("text",)
-        return {
-            "status": "claimed", "job_id": job["id"], "attempt_id": claim["attempt"]["id"],
-            "kind": job["kind"], **{key: payload[key] for key in fields},
-        }
+            fresh = _describe(mesh, worker, sanitize_device(data.get("device")))
+        return {"status": "described", "capabilities": fresh["capabilities"], "page_version": PAGE_VERSION}
+    if action == "receive":
+        return _receive(mesh, worker, data)
+    if action == "progress":
+        with FINISH_LOCK:
+            return _progress(mesh, worker, data)
 
     with FINISH_LOCK:
         return _finish_job(mesh, worker, data)
 
 
 def _finish_job(mesh, worker, data):
-    job = _browser_job(mesh, data.get("job_id"))
-    attempt_id = str(data.get("attempt_id") or "")
-    if job["requirements"]["worker_id"] != worker["id"]:
-        raise MeshPolicyError("This browser does not own that job.")
-    attempt = next((item for item in job["attempts"] if item["id"] == attempt_id), None)
-    if attempt is None or attempt["worker_id"] != worker["id"]:
-        raise MeshPolicyError("Invalid browser job attempt.")
+    job, attempt = _owned_attempt(mesh, worker, data)
+    attempt_id = attempt["id"]
     if attempt["status"] == "completed":
         return {"status": "completed"}
     if attempt["status"] not in ("claimed", "running") or job["metadata"].get("current_attempt_id") != attempt_id:
         raise MeshPolicyError("The browser job attempt has expired.")
     if data.get("failed") is True:
-        attempt_result = mesh.fail_job_attempt(attempt_id, error="Browser execution failed", retryable=False)
+        reason = data.get("error") if isinstance(data.get("error"), str) else "Browser execution failed"
+        attempt_result = mesh.fail_job_attempt(attempt_id, error=reason[:300], retryable=False)
+        if job["kind"] == TEXT_GENERATE:
+            mesh.heartbeat_worker(worker["id"], metadata={"loaded_model": ""})
+        return {"status": attempt_result["status"]}
+    if job["kind"] == VECTOR_RANK:
+        result = {"ranking": validate_ranking(data.get("ranking"), len(job["payload_inline"]["candidates"]))}
+    elif job["kind"] == TEXT_GENERATE:
+        result = validate_generate_result(data, job["payload_inline"]["model"])
+        mesh.heartbeat_worker(worker["id"], metadata={"loaded_model": result["model"]})
     else:
-        if job["kind"] == VECTOR_RANK:
-            result = {"ranking": validate_ranking(data.get("ranking"), len(job["payload_inline"]["candidates"]))}
-        else:
-            fingerprint = data.get("fingerprint")
-            if not isinstance(fingerprint, str) or not re.fullmatch(r"[0-9a-f]{64}", fingerprint):
-                raise MeshPolicyError("Invalid SHA-256 fingerprint.")
-            result = {"fingerprint": fingerprint}
-        attempt_result = mesh.complete_job_attempt(attempt_id, result, executor=worker["id"])
+        fingerprint = data.get("fingerprint")
+        if not isinstance(fingerprint, str) or not re.fullmatch(r"[0-9a-f]{64}", fingerprint):
+            raise MeshPolicyError("Invalid SHA-256 fingerprint.")
+        result = {"fingerprint": fingerprint}
+    attempt_result = mesh.complete_job_attempt(attempt_id, result, executor=worker["id"])
     return {"status": attempt_result["status"]}
 
 
@@ -208,6 +350,7 @@ def render_browser_dispatch_page() -> str:
         BROWSER_DISPATCH_PAGE.replace("{{BROWSER_CLIENT}}", build_browser_client_script())
         .replace("{{SHA256_WORKER}}", SHA256_WORKER_SCRIPT)
         .replace("{{VECTOR_WORKER}}", VECTOR_WORKER_SCRIPT)
+        .replace("{{PAGE_VERSION}}", PAGE_VERSION)
     )
 
 
@@ -233,7 +376,7 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; worker-src blob:; child-src blob:; connect-src 'self'; form-action 'none'; base-uri 'none'">
+        content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; worker-src 'self' blob:; child-src blob:; connect-src 'self' https://huggingface.co https://*.huggingface.co https://*.hf.co https://raw.githubusercontent.com; form-action 'none'; base-uri 'none'">
   <title>Send a Job to Another Device · OCP</title>
   <style>
     :root { color-scheme: dark; font: 100%/1.5 system-ui, sans-serif; color: #ecf4f6; background: #071217; }
@@ -273,6 +416,8 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
       <button type="button" id="share" hidden>Share Link</button>
     </div>
     <p role="status" id="receiver-status"></p>
+    <p id="ai-status" hidden></p>
+    <output id="device-summary" aria-label="What this device offers OCP"></output>
   </section>
   <section aria-labelledby="sender-title">
     <h2 id="sender-title">Send to a receiver</h2>
@@ -298,6 +443,8 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
   const workerCode = `{{SHA256_WORKER}}`;
   const vectorCode = `{{VECTOR_WORKER}}`;
   const receiverKey = "ocp_browser_receiver_v1";
+  const PAGE_VERSION = "{{PAGE_VERSION}}";
+  const WEBLLM_URL = "/device/vendor/web-llm.js";
   const lookup = (id) => document.getElementById(id);
   const start = lookup("start");
   const stop = lookup("stop");
@@ -314,8 +461,140 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action, ...data })
   });
-  const pause = () => new Promise((resolve) => setTimeout(resolve, 2000));
+  const pause = (ms = 2000) => new Promise((resolve) => setTimeout(resolve, ms));
   let receiver;
+  let wakeLock = null;
+  let engine = null;
+  let engineModel = "";
+  let webllm = null;
+
+  async function keepAwake() {
+    try {
+      if ("wakeLock" in navigator && !wakeLock && document.visibilityState === "visible") {
+        wakeLock = await navigator.wakeLock.request("screen");
+        wakeLock.addEventListener("release", () => { wakeLock = null; });
+      }
+    } catch {
+      // Without a wake lock the device's own auto-lock setting applies.
+    }
+  }
+  document.addEventListener("visibilitychange", () => { if (receiver) void keepAwake(); });
+
+  async function describeDevice() {
+    const device = {
+      user_agent: navigator.userAgent, platform: navigator.platform || "",
+      logical_cpus: navigator.hardwareConcurrency || 0, max_touch_points: navigator.maxTouchPoints || 0,
+      screen_width: screen.width, screen_height: screen.height, page_version: PAGE_VERSION,
+      webgpu: false, shader_f16: false,
+    };
+    if (typeof navigator.deviceMemory === "number") device.device_memory_gb = navigator.deviceMemory;
+    try {
+      const adapter = navigator.gpu && await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
+      if (adapter) {
+        device.webgpu = true;
+        device.shader_f16 = adapter.features.has("shader-f16");
+        device.max_buffer_mb = Math.round(adapter.limits.maxBufferSize / 1048576);
+        const info = adapter.info || {};
+        device.gpu_vendor = info.vendor || "";
+        device.gpu_architecture = info.architecture || "";
+        device.gpu_description = info.description || "";
+      }
+    } catch {
+      // WebGPU is optional; checksum and ranking jobs still work.
+    }
+    try {
+      device.persistent_storage = !!(navigator.storage && await navigator.storage.persist());
+    } catch {
+      device.persistent_storage = false;
+    }
+    const summary = [device.webgpu ? "WebGPU" : "no WebGPU", device.shader_f16 ? "f16 shaders" : "no f16",
+      device.logical_cpus + " CPU threads"];
+    lookup("device-summary").textContent = "This device offers: " + summary.join(" · ") +
+      (device.webgpu && device.shader_f16 ? " · on-device AI (Gemma 4, Qwen 3.5)" : "");
+    return device;
+  }
+
+  function aiStatus(text) {
+    const node = lookup("ai-status");
+    node.hidden = !text;
+    node.textContent = text;
+  }
+
+  async function generate(job, delivery) {
+    try {
+      return await generateOnce(job, delivery);
+    } catch (error) {
+      // WebLLM can lose GPU objects between requests (seen with Gemma 4); rebuild once and retry.
+      if (!/disposed|device.*lost/i.test(String(error && error.message))) throw error;
+      const broken = engine;
+      engine = null;
+      engineModel = "";
+      try { await broken?.unload(); } catch { /* already gone */ }
+      aiStatus("Rebuilding the model after a GPU error…");
+      const retried = await generateOnce(job, delivery);
+      retried.timings.retried = true;
+      return retried;
+    }
+  }
+
+  async function generateOnce(job, delivery) {
+    let lastReport = 0;
+    const report = (stage, fraction, text) => {
+      const now = Date.now();
+      if (now - lastReport < 3000) return;
+      lastReport = now;
+      call("progress", { ...delivery, stage, fraction, text }).catch(() => {});
+    };
+    const loadStarted = performance.now();
+    const cached = engine !== null && engineModel === job.model;
+    if (!cached) {
+      aiStatus("Loading " + job.model + " on this device…");
+      webllm = webllm || await import(WEBLLM_URL);
+      const progress = ({ progress, text }) => {
+        aiStatus(text);
+        report("loading", progress, text);
+      };
+      if (engine) {
+        engine.setInitProgressCallback(progress);
+        await engine.reload(job.model);
+      } else {
+        engine = await webllm.CreateMLCEngine(job.model, { initProgressCallback: progress });
+      }
+      engineModel = job.model;
+    }
+    const loadMs = performance.now() - loadStarted;
+    aiStatus("Generating with " + job.model + "…");
+    const heartbeat = setInterval(() => report("generating"), 5000);
+    const started = performance.now();
+    try {
+      const request = { messages: job.messages, max_tokens: job.max_tokens, stream: false };
+      if (typeof job.temperature === "number") request.temperature = job.temperature;
+      if (typeof job.seed === "number") request.seed = job.seed;
+      if (job.model.startsWith("Qwen3")) request.extra_body = { enable_thinking: false };
+      const reply = await engine.chat.completions.create(request);
+      const usage = reply.usage || {};
+      const extra = usage.extra || {};
+      aiStatus("Finished a " + job.model + " job on this device. Model stays loaded.");
+      return {
+        model: job.model,
+        text: (reply.choices?.[0]?.message?.content || "").replace(/^\\s*<think>\\s*<\\/think>\\s*/, ""),
+        usage: { prompt_tokens: usage.prompt_tokens || 0, completion_tokens: usage.completion_tokens || 0 },
+        timings: {
+          load_ms: loadMs, generate_ms: performance.now() - started, cached,
+          ...(extra.prefill_tokens_per_s ? { prefill_tokens_per_s: extra.prefill_tokens_per_s } : {}),
+          ...(extra.decode_tokens_per_s ? { decode_tokens_per_s: extra.decode_tokens_per_s } : {}),
+        },
+      };
+    } finally {
+      clearInterval(heartbeat);
+    }
+  }
+
+  async function runJob(job) {
+    if (job.kind === "ai.vector_rank") return compute(vectorCode, { query: job.query, candidates: job.candidates });
+    if (job.kind === "browser.sha256") return compute(workerCode, new Blob([job.text]));
+    throw new Error("Unsupported job kind " + job.kind);
+  }
 
   function compute(code, payload) {
     return new Promise((resolve, reject) => {
@@ -346,29 +625,45 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
 
   async function receive(credentials) {
     while (receiver === credentials) {
-      if (document.visibilityState === "visible") {
-        try {
-          const job = await call("receive", credentials);
-          if (job.status === "claimed") {
-            const delivery = { ...credentials, job_id: job.job_id, attempt_id: job.attempt_id };
-            let result;
-            try {
-              result = job.kind === "ai.vector_rank"
-                ? await compute(vectorCode, { query: job.query, candidates: job.candidates })
-                : await compute(workerCode, new Blob([job.text]));
-            } catch {
-              result = { failed: true };
-            }
-            const completed = await call("finish", { ...delivery, ...result });
-            if (receiver === credentials) receiverStatus.textContent = completed.status === "completed"
-              ? "Completed a job on this device. Ready for another."
-              : "The last job failed. Ready for another.";
-          }
-        } catch (error) {
-          if (receiver === credentials) receiverStatus.textContent = error.message;
-        }
+      if (document.visibilityState !== "visible") {
+        await pause(1000);
+        continue;
       }
-      await pause();
+      try {
+        const job = await call("receive", { ...credentials, wait_seconds: 10 });
+        if (job.page_version && job.page_version !== PAGE_VERSION && job.status !== "claimed") {
+          receiverStatus.textContent = "OCP updated this page. Reloading…";
+          location.reload();
+          return;
+        }
+        if (job.status === "claimed") {
+          const delivery = { ...credentials, job_id: job.job_id, attempt_id: job.attempt_id };
+          let result;
+          try {
+            result = job.kind === "ai.generate" ? await generate(job, delivery) : await runJob(job);
+          } catch (error) {
+            result = { failed: true, error: String(error && error.message || error).slice(0, 300) };
+            if (job.kind === "ai.generate") {
+              aiStatus("On-device AI failed: " + result.error + ". The model will be reloaded for the next job.");
+              const broken = engine;
+              engine = null;
+              engineModel = "";
+              try { await broken?.unload(); } catch { /* the GPU device may already be gone */ }
+              try {
+                const device = await describeDevice();
+                await call("describe", { ...credentials, device });
+              } catch { /* re-advertising is best effort */ }
+            }
+          }
+          const completed = await call("finish", { ...delivery, ...result });
+          if (receiver === credentials) receiverStatus.textContent = completed.status === "completed"
+            ? "Completed a job on this device. Ready for another."
+            : "The last job failed. Ready for another.";
+        }
+      } catch (error) {
+        if (receiver === credentials) receiverStatus.textContent = error.message;
+        await pause(2000);
+      }
     }
   }
 
@@ -384,8 +679,13 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
   async function startReceiving(saved) {
     start.disabled = true;
     try {
-      if (saved) await call("resume", saved);
-      receiver = saved || await call("register", { logical_cpus: navigator.hardwareConcurrency });
+      const device = await describeDevice();
+      if (saved) {
+        await call("resume", saved);
+        await call("describe", { ...saved, device });
+      }
+      receiver = saved || await call("register", { logical_cpus: navigator.hardwareConcurrency, device });
+      void keepAwake();
       remember(receiver);
       const link = new URL(location.pathname, location.origin);
       link.searchParams.set("worker", receiver.worker_id);
@@ -523,3 +823,8 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
 </script>
 </body>
 </html>"""
+
+
+PAGE_VERSION = hashlib.sha256(
+    (BROWSER_DISPATCH_PAGE + SHA256_WORKER_SCRIPT + VECTOR_WORKER_SCRIPT + build_browser_client_script()).encode()
+).hexdigest()[:12]

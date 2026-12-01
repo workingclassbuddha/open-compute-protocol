@@ -1,0 +1,41 @@
+{
+  "at": "2026-12-01T14:30:37.774334+00:00",
+  "runs": [
+    {
+      "model": "gemma-4-E2B-it-q4f16_1-MLC",
+      "worker_id": "browser-<redacted>",
+      "device_kind": "ipad",
+      "round_trip_s": 70.14551474992186,
+      "text": "A tablet can enhance a laptop's computation by offering a more versatile and often more responsive interface for complex tasks. This improved interaction allows the user to manage demanding applications or processes more efficiently, leading to better overall computational performance.",
+      "usage": {
+        "completion_tokens": 46,
+        "prompt_tokens": 24
+      },
+      "timings": {
+        "cached": false,
+        "decode_tokens_per_s": 1.2709710218607015,
+        "generate_ms": 42769.0,
+        "load_ms": 26495.0,
+        "prefill_tokens_per_s": 3.3217993079584778
+      },
+      "mac_cpu_percent_mean": 33.46212121212121,
+      "mac_cpu_samples": 33
+    }
+  ],
+  "worker_device": {
+    "user_agent": "Mozilla/5.0 (iPad; CPU OS 27_2_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/158.0.8127.35 Mobile/15E148 Safari/604.1",
+    "platform": "iPad",
+    "gpu_vendor": "apple",
+    "gpu_architecture": "apple",
+    "gpu_description": "apple",
+    "page_version": "1855375e9717",
+    "logical_cpus": 8,
+    "screen_width": 820,
+    "screen_height": 1180,
+    "max_touch_points": 5,
+    "max_buffer_mb": 1024,
+    "webgpu": true,
+    "shader_f16": true,
+    "persistent_storage": false
+  }
+}

@@ -286,6 +286,15 @@ def _native_worker_resources() -> dict:
     return resources
 
 
+def _sample_host_pressure(monitor, stop: Event, interval: float = 10.0) -> None:
+    while not stop.is_set():
+        try:
+            monitor.observe()
+        except Exception:  # noqa: BLE001 - sampling must never take the server down
+            pass
+        stop.wait(interval)
+
+
 def _run_default_worker(mesh: SovereignMesh, worker_id: str, stop: Event) -> None:
     while not stop.is_set():
         if mesh.inbox:
@@ -328,6 +337,16 @@ def main(argv: list[str] | None = None) -> int:
     mesh = _bootstrap_mesh(args)
     httpd = build_http_server(mesh, host=args.host, port=args.port)
     stop_worker = Event()
+    if os.environ.get("OCP_HOST_PRESSURE", "1") != "0":
+        from mesh_helpers.host_pressure import HostPressureMonitor
+
+        mesh.host_monitor = HostPressureMonitor()
+        Thread(
+            target=_sample_host_pressure,
+            args=(mesh.host_monitor, stop_worker),
+            name="ocp-host-pressure",
+            daemon=True,
+        ).start()
     if args.run_default_worker:
         worker_id = os.environ.get("OCP_AUTO_WORKER_ID") or ocp_startup.default_worker_id(mesh.node_id)
         Thread(

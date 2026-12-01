@@ -58,6 +58,12 @@ class MeshHelperService:
         compute_profile = dict(self.mesh.device_profile.get("compute_profile") or {})
         if self.mesh.device_profile.get("battery_powered") and pressure in {"saturated", "elevated"}:
             reasons.append("battery_under_load")
+        host = None
+        monitor = getattr(self.mesh, "host_monitor", None)
+        if monitor is not None:
+            host = monitor.observe()
+            if host["state"] == "pressured":
+                reasons.append("host_pressured")
         return {
             "peer_id": self.mesh.node_id,
             "pressure": pressure,
@@ -70,8 +76,10 @@ class MeshHelperService:
             "gpu_capable": bool(compute_profile.get("gpu_capable")),
             "gpu_count": int(compute_profile.get("gpu_count") or 0),
             "reasons": reasons,
-            "needs_help": bool(reasons and pressure in {"elevated", "saturated"}),
+            "needs_help": bool(reasons and pressure in {"elevated", "saturated"})
+            or bool(host and host["state"] == "pressured"),
             "observed_at": self._utcnow(),
+            **({"host": host} if host is not None else {}),
         }
 
     def peer_enlistment_state(self, peer: dict) -> dict:

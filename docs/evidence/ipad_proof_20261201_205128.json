@@ -1,0 +1,58 @@
+{
+  "worker_id": "browser-<redacted>",
+  "at": "2026-12-01T13:51:28.356377+00:00",
+  "checksum": [
+    {
+      "bytes": 64,
+      "round_trip_s": 1.702678040950559,
+      "mac_local_s": 1.3499986380338669e-05,
+      "verified": true
+    },
+    {
+      "bytes": 1024,
+      "round_trip_s": 2.2426238330081105,
+      "mac_local_s": 2.1249987185001373e-05,
+      "verified": true
+    },
+    {
+      "bytes": 8192,
+      "round_trip_s": 2.217267250060104,
+      "mac_local_s": 2.587493509054184e-05,
+      "verified": true
+    },
+    {
+      "bytes": 16000,
+      "round_trip_s": 2.0733620000537485,
+      "mac_local_s": 3.5415985621511936e-05,
+      "verified": true
+    }
+  ],
+  "vector_rank": [
+    {
+      "dims": 32,
+      "candidates": 8,
+      "round_trip_s": 2.2468174579553306,
+      "mac_local_s": 5.970802158117294e-05,
+      "verified": true
+    },
+    {
+      "dims": 128,
+      "candidates": 16,
+      "round_trip_s": 2.289678541943431,
+      "mac_local_s": 0.0004794589476659894,
+      "verified": true
+    },
+    {
+      "dims": 256,
+      "candidates": 32,
+      "round_trip_s": 2.3407760420814157,
+      "mac_local_s": 0.0035338749876245856,
+      "verified": true
+    }
+  ],
+  "summary": {
+    "jobs": 7,
+    "failures": 0,
+    "median_round_trip_s": 2.2426238330081105
+  }
+}

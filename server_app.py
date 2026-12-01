@@ -5,6 +5,7 @@ import json
 from typing import Any
 
 from mesh import SovereignMesh
+from server_app_adaptive import ADAPTIVE_PANEL
 from server_browser_client import build_browser_client_script
 
 
@@ -43,6 +44,7 @@ def build_app_page(mesh: SovereignMesh) -> str:
     bootstrap_json = html.escape(json.dumps(summary, sort_keys=True), quote=True)
     display_name = html.escape(str(summary.get("display_name") or "OCP Node"))
     browser_client_js = build_browser_client_script()
+    adaptive_panel = ADAPTIVE_PANEL
 
     return f"""<!doctype html>
 <html lang="en">
@@ -648,6 +650,7 @@ def build_app_page(mesh: SovereignMesh) -> str:
           <a data-worker-job-link hidden>View job details</a>
         </div>
       </section>
+{adaptive_panel}
       <details class="panel mesh-diagnostics">
         <summary>Mesh status and diagnostics</summary>
       <div class="today-grid">

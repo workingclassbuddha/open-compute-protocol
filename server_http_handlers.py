@@ -3,6 +3,7 @@ from __future__ import annotations
 import hmac
 import ipaddress
 import os
+from pathlib import Path
 from typing import Any
 
 from server_inbox import render_inbox_page, stream_inbox
@@ -245,6 +246,41 @@ class OCPRouteHandlerMixin:
 
     def _handle_browser_dispatch_page(self):
         self._send_html(render_browser_dispatch_page())
+
+    def _handle_webllm_bundle(self):
+        bundle = Path(__file__).resolve().parent / "vendor" / "web-llm" / "web-llm.js"
+        if not bundle.is_file():
+            self._send_json({"error": "WebLLM bundle missing; run python3 scripts/fetch_webllm.py"}, 404)
+            return
+        raw = bundle.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/javascript; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def _offload_router(self):
+        mesh = self._mesh()
+        router = getattr(mesh, "offload_router", None)
+        if router is None:
+            from mesh_helpers.offload_router import OffloadRouter
+
+            router = OffloadRouter(mesh, dispatch_browser_job, getattr(mesh, "host_monitor", None),
+                                   Path(mesh.workspace_root) / "offload")
+            mesh.offload_router = router
+        return router
+
+    def _handle_offload_status(self):
+        self._send_json(self._offload_router().status())
+
+    def _handle_offload_mode(self, data):
+        self._send_json(self._offload_router().set_mode(str(data.get("mode") or ""), by=str(data.get("by") or "operator")[:40]))
+
+    def _handle_offload_run(self, data):
+        self._send_json(self._offload_router().run(data))
+
+    def _handle_offload_stop_all(self, data):
+        self._send_json(self._offload_router().stop_all(reason=str(data.get("reason") or "operator_emergency_stop")[:80]))
 
     def _handle_browser_dispatch(self, data):
         self._send_json(dispatch_browser_job(self._mesh(), data))

@@ -1,0 +1,68 @@
+{
+  "at": "2026-12-01T14:37:41.765013+00:00",
+  "arms": [
+    {
+      "prefer": "local",
+      "placements": [
+        "local",
+        "local",
+        "local"
+      ],
+      "statuses": [
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "wall_s": 9.4,
+      "decode_tok_s": [
+        35.9,
+        39.9,
+        48.2
+      ],
+      "mac_free_pct_min": 20,
+      "mac_free_pct_mean": 26.2,
+      "swap_used_delta_mb": 439.1,
+      "timer_delay_ms_p50": 6.57,
+      "timer_delay_ms_p95": 10.07,
+      "reasons": [
+        "mode=adaptive",
+        "host=pressured",
+        "host:memory_pressure_warn",
+        "host:swap_nearly_full",
+        "caller asked for local"
+      ]
+    },
+    {
+      "prefer": "remote",
+      "placements": [
+        "remote",
+        "remote",
+        "remote"
+      ],
+      "statuses": [
+        "completed",
+        "completed",
+        "completed"
+      ],
+      "wall_s": 40.3,
+      "decode_tok_s": [
+        6.3,
+        6.2,
+        6.5
+      ],
+      "mac_free_pct_min": 23,
+      "mac_free_pct_mean": 24.9,
+      "swap_used_delta_mb": 41.6,
+      "timer_delay_ms_p50": 7.99,
+      "timer_delay_ms_p95": 10.06,
+      "reasons": [
+        "mode=adaptive",
+        "host=pressured",
+        "host:memory_pressure_warn",
+        "caller asked for remote",
+        "measured decode: here 40.4 tok/s, other device 6.3 tok/s",
+        "offloading trades ~6.4x slower generation for relief on this computer"
+      ]
+    }
+  ]
+}
