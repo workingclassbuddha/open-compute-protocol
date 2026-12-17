@@ -10,6 +10,7 @@ import json
 import re
 import secrets
 from threading import Lock
+from weakref import WeakKeyDictionary
 import time
 
 from mesh_protocol import MeshPolicyError
@@ -30,6 +31,39 @@ MAX_WAIT_SECONDS = 12
 CLAIM_INTERVAL_SECONDS = 0.2
 GENERATE_LEASE_SECONDS = 180
 FINISH_LOCK = Lock()
+PRESENCE_LOCK = Lock()
+PRESENCE = WeakKeyDictionary()
+
+
+def _receiver_snapshot(mesh, ready_worker_id=None, *, remove=False):
+    """Only authenticated polling gives a browser a short, nonpersistent presence lease."""
+    now = time.monotonic()
+    with PRESENCE_LOCK:
+        recent = PRESENCE.setdefault(mesh, {})
+        for worker_id, deadline in tuple(recent.items()):
+            if deadline <= now:
+                del recent[worker_id]
+        if ready_worker_id is not None:
+            if remove:
+                recent.pop(ready_worker_id, None)
+            else:
+                recent[ready_worker_id] = now + READY_FOR.total_seconds()
+        return set(recent)
+
+
+def _discover_receivers(mesh):
+    labels = {"ipad": "iPad", "iphone": "iPhone", "android": "Android",
+              "mac": "Mac", "browser": "Browser"}
+    live = _receiver_snapshot(mesh)
+    receivers = []
+    for worker in mesh.list_workers(limit=100)["workers"] if live else ():
+        worker_id = worker["id"]
+        if (worker_id in live and JOB_KIND in worker.get("capabilities", [])
+            and _is_receiving(worker) and worker.get("metadata", {}).get("receiver_token_sha256")):
+            receivers.append({"worker_id": worker_id,
+                              "label": labels.get(worker["metadata"].get("device_kind"), "Browser")})
+    return {"receivers": receivers}
+
 
 
 def _browser_worker(mesh, worker_id):
@@ -201,6 +235,11 @@ def _receive(mesh, worker, data):
     wait = data.get("wait_seconds", 0)
     wait = min(MAX_WAIT_SECONDS, wait) if type(wait) in (int, float) and wait > 0 else 0
     deadline = time.monotonic() + wait
+    with FINISH_LOCK:
+        fresh = _browser_worker(mesh, worker["id"])
+        if fresh["status"] != "active":
+            return {"status": "idle", "page_version": PAGE_VERSION}
+        _receiver_snapshot(mesh, worker["id"])
     while True:
         with FINISH_LOCK:
             claim = mesh.claim_next_job(worker["id"], ttl_seconds=60)
@@ -268,6 +307,9 @@ def dispatch_browser_job(mesh, data):
         )
         return {"worker_id": worker["id"], "receiver_token": token}
 
+    if action == "discover":
+        return _discover_receivers(mesh)
+
     if action == "submit_vector":
         return _submit_vector(mesh, data)
 
@@ -303,6 +345,8 @@ def dispatch_browser_job(mesh, data):
         status = "inactive" if action == "stop" else "active"
         with FINISH_LOCK:
             mesh.heartbeat_worker(worker["id"], status=status)
+            if action == "stop":
+                _receiver_snapshot(mesh, worker["id"], remove=True)
         return {"status": status}
     if action == "describe":
         with FINISH_LOCK:
@@ -409,20 +453,29 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
     <p>Enable this browser once. OCP remembers it and resumes receiving when you reopen this visible page.</p>
     <button type="button" id="start">Start Receiving</button>
     <button type="button" id="stop" disabled>Stop Receiving</button>
-    <div id="link-box" hidden>
+    <details id="link-box" hidden>
+      <summary>Show receiver link (optional)</summary>
       <label for="receiver-link">Receiver link</label>
       <input id="receiver-link" readonly>
       <button type="button" id="copy">Copy Link</button>
       <button type="button" id="share" hidden>Share Link</button>
-    </div>
+    </details>
     <p role="status" id="receiver-status"></p>
     <p id="ai-status" hidden></p>
     <output id="device-summary" aria-label="What this device offers OCP"></output>
   </section>
   <section aria-labelledby="sender-title">
     <h2 id="sender-title">Send to a receiver</h2>
-    <label for="target">Receiver link or ID</label>
-    <input id="target" autocapitalize="off" spellcheck="false">
+    <label for="ready-receivers">Ready devices</label>
+    <select id="ready-receivers" aria-describedby="ready-status">
+      <option value="">Choose a device</option>
+    </select>
+    <p id="ready-status" role="status">Looking for ready devices…</p>
+    <details id="manual-target">
+      <summary>Use a receiver link instead</summary>
+      <label for="target">Receiver link or ID</label>
+      <input id="target" autocapitalize="off" spellcheck="false">
+    </details>
     <label for="text">Text to checksum</label>
     <textarea id="text" maxlength="16384" rows="3">OCP cross-device proof</textarea>
     <button type="button" id="send">Send Checksum Job</button>
@@ -452,17 +505,70 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
   const receiverStatus = lookup("receiver-status");
   const sendStatus = lookup("send-status");
   const target = lookup("target");
+  const picker = lookup("ready-receivers");
+  const readyStatus = lookup("ready-status");
+  const manualTarget = lookup("manual-target");
+  const validReceiver = /^browser-[A-Za-z0-9_-]{24}$/;
   const share = lookup("share");
   const fingerprintOutput = lookup("fingerprint");
   const copyResult = lookup("copy-result");
   share.hidden = typeof navigator.share !== "function";
   target.value = new URLSearchParams(location.search).get("worker") || "";
+  if (target.value) manualTarget.open = true;
+  picker.onchange = () => {
+    if (picker.value) {
+      target.value = "";
+      manualTarget.open = false;
+    }
+  };
+  target.oninput = () => { if (target.value.trim()) picker.value = ""; };
   const call = (action, data = {}) => fetchJson("/device/dispatch", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action, ...data })
   });
   const pause = (ms = 2000) => new Promise((resolve) => setTimeout(resolve, ms));
   let receiver;
+  let discoveryPending = false;
+  function showReadyStatus(message) {
+    if (readyStatus.textContent !== message) readyStatus.textContent = message;
+  }
+  async function refreshReadyDevices() {
+    if (document.visibilityState !== "visible" || discoveryPending) return;
+    discoveryPending = true;
+    try {
+      const response = await call("discover");
+      const options = response.receivers
+        .filter(row => validReceiver.test(row.worker_id) && row.worker_id !== receiver?.worker_id)
+        .sort((a, b) => a.label.localeCompare(b.label) || a.worker_id.localeCompare(b.worker_id));
+      const selected = picker.value;
+      const entries = [new Option("Choose a device", "")];
+      const totals = new Map();
+      const seen = new Map();
+      for (const row of options) totals.set(row.label, (totals.get(row.label) || 0) + 1);
+      for (const row of options) {
+        const index = (seen.get(row.label) || 0) + 1;
+        seen.set(row.label, index);
+        entries.push(new Option(totals.get(row.label) > 1 ? row.label + " " + index : row.label, row.worker_id));
+      }
+      if (entries.length !== picker.options.length || entries.some((entry, index) =>
+        entry.value !== picker.options[index]?.value || entry.text !== picker.options[index]?.text)) {
+        picker.replaceChildren(...entries);
+        picker.value = options.some(row => row.worker_id === selected) ? selected : "";
+      }
+      showReadyStatus(options.length ? "Choose a ready device." :
+        "Open OCP on the other device and tap Start Receiving once. Keep that page visible.");
+    } catch (error) {
+      if (picker.options.length !== 1) picker.replaceChildren(new Option("Choose a device", ""));
+      showReadyStatus(/authorization required|401|403/i.test(error.message) ?
+        "This page isn't authorized to discover devices. Open OCP from its authorized launcher or private gateway." :
+        "Couldn't check ready devices. OCP will retry while this page is visible.");
+    } finally {
+      discoveryPending = false;
+    }
+  }
+  void refreshReadyDevices();
+  setInterval(refreshReadyDevices, 2500);
+  document.addEventListener("visibilitychange", refreshReadyDevices);
   let wakeLock = null;
   let engine = null;
   let engineModel = "";
@@ -746,9 +852,9 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
     fingerprintOutput.textContent = "";
     copyResult.hidden = true;
     try {
-      let id = target.value.trim();
+      let id = picker.value || target.value.trim();
       if (id.includes("://")) id = new URL(id).searchParams.get("worker") || "";
-      if (!/^browser-[A-Za-z0-9_-]{24}$/.test(id)) throw new Error("Paste a receiver link or ID.");
+      if (!validReceiver.test(id)) throw new Error("Choose a ready device first.");
       const job = await call("send", { worker_id: id, text: lookup("text").value });
       if (job.status !== "queued") throw new Error("OCP could not queue this job.");
       sendStatus.textContent = "Queued for the selected browser…";

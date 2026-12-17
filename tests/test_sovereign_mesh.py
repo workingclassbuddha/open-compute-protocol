@@ -5152,6 +5152,50 @@ class SovereignMeshTests(unittest.TestCase):
         self.assertIn("/mesh/control/stream", probe.payload)
         self.assertIn("/mesh/notifications", probe.payload)
 
+    def test_browser_discovery_lists_only_recent_authenticated_pollers(self):
+        import time
+
+        from mesh_protocol import MeshPolicyError
+        from server_browser_dispatch import dispatch_browser_job, READY_FOR
+
+        mesh = self.make_stack("browser-discovery").mesh
+        def dispatch(action, **data):
+            return dispatch_browser_job(mesh, {"action": action, **data})
+
+        self.assertEqual(dispatch("discover"), {"receivers": []})
+        ipad = dispatch("register", device={"user_agent": "Safari on iPad", "platform": "iPad"})
+        dispatch("register", device={"user_agent": "Macintosh"})
+        mesh.register_worker(worker_id="desktop-worker", capabilities=["shell"])
+        self.assertEqual(dispatch("discover"), {"receivers": []})
+        start = time.monotonic()
+        with mock.patch("server_browser_dispatch.time.monotonic", return_value=start):
+            with self.assertRaisesRegex(MeshPolicyError, "Invalid browser receiver credentials"):
+                dispatch("receive", worker_id=ipad["worker_id"], receiver_token="invalid")
+            self.assertEqual(dispatch("discover"), {"receivers": []})
+            self.assertEqual(dispatch("receive", **ipad)["status"], "idle")
+            self.assertEqual(dispatch("discover"), {
+                "receivers": [{"worker_id": ipad["worker_id"], "label": "iPad"}],
+            })
+        with mock.patch("server_browser_dispatch.time.monotonic", return_value=start + READY_FOR.total_seconds() + 1):
+            self.assertEqual(dispatch("discover"), {"receivers": []})
+        dispatch("receive", **ipad)
+        dispatch("stop", **ipad)
+        self.assertEqual(dispatch("discover"), {"receivers": []})
+        dispatch("resume", **ipad)
+        self.assertEqual(dispatch("discover"), {"receivers": []})
+        dispatch("receive", **ipad)
+        self.assertEqual(len(dispatch("discover")["receivers"]), 1)
+
+    def test_browser_discovery_needs_operator_auth_on_shared_listener(self):
+        from server_http_handlers import OCPRouteHandlerMixin
+
+        handler = mock.Mock(client_address=("127.0.0.1", 32123))
+        handler._mesh.return_value = SimpleNamespace(network_bind_host="0.0.0.0")
+        with mock.patch("server_http_handlers._configured_operator_token", return_value=""):
+            OCPRouteHandlerMixin._handle_browser_dispatch(handler, {"action": "discover"})
+        self.assertEqual(handler._send_json.call_args.args[1], 401)
+        self.assertEqual(handler._send_json.call_args.args[0]["error"], "operator authorization required")
+
     def test_browser_dispatch_only_claims_the_selected_workers_job(self):
         from hashlib import sha256
 

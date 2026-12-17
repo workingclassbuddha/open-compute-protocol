@@ -236,7 +236,7 @@ An AI or script can also submit the bounded [vector-ranking job](./docs/OCP_HTTP
 | Where it runs | What you can try |
 | --- | --- |
 | **This device** | Open `/device` and run a sample or calculate a SHA-256 checksum for a file up to 64 MiB. The browser processes the file locally after the page loads. |
-| **Another device** | Open `/device/dispatch` on the receiver, select **Start Receiving**, and share its link. Open that link on the sender to queue a text checksum (up to 16 KiB UTF-8). The coordinator carries the text and result, and the receiving browser performs the checksum. |
+| **Another device** | Open **Send or Receive a Job** on both devices using the same authorized coordinator. Select **Start Receiving** once on the receiver, then choose it from **Ready devices** on the sender and send a text checksum (up to 16 KiB UTF-8). Reopening the receiver page in the same browser resumes receiving. A manual receiver link or ID is available as a fallback. |
 | **OCP worker** | Choose **Run on Best Device** to schedule a shell proof. Start the local node with `python3 server.py --host 127.0.0.1 --run-default-worker` to let its default worker process queued jobs. |
 
 Localhost supports the same-device demo. Use HTTPS on a trusted network to try the browser receiver from another device, and keep the receiver tab visible while it works. For a network-reachable node, configure operator authorization and supply the credential through the authorized browser link. The browser dispatch lane supports text checksums and bounded vector ranking. See [operator authorization](./docs/OPERATOR_AUTH.md) and the [security model](./docs/SECURITY_MODEL.md).
