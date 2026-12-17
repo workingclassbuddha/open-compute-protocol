@@ -20,7 +20,8 @@ from mesh_execution.text_generate import (
 )
 from mesh_execution.vector_rank import VECTOR_RANK, validate_ranking, validate_vectors
 from server_browser_client import build_browser_client_script
-from server_device_jobs import SHA256_WORKER_SCRIPT
+from server_device_jobs import LOCAL_CHECKSUM_SCRIPT, SHA256_WORKER_SCRIPT
+from server_app_adaptive import ADAPTIVE_PANEL
 
 
 JOB_KIND = "browser.sha256"
@@ -290,6 +291,23 @@ def _progress(mesh, worker, data):
     return {"status": "running"}
 
 
+def _desk_history(mesh):
+    """Recent outcome metadata only; never return inputs, filenames, or results."""
+    kinds = {"browser.sha256": "iPad connection / text checksum",
+             "automation.inbox_sha256": "Inbox file check", "file.sha256": "File check",
+             "ai.vector_rank": "AI ranking", "ai.generate": "On-device AI",
+             "shell.command": "Worker job"}
+    with mesh._conn() as conn:
+        rows = conn.execute(
+            "SELECT kind, status, updated_at FROM mesh_jobs "
+            "WHERE origin_peer_id = ? ORDER BY created_at DESC, id DESC LIMIT 6",
+            (mesh.node_id,),
+        ).fetchall()
+    return {"jobs": [{"label": kinds.get(row["kind"], "Compute job"),
+                       "status": row["status"], "updated_at": row["updated_at"]}
+                      for row in rows]}
+
+
 def dispatch_browser_job(mesh, data):
     action = data.get("action")
     if action == "register":
@@ -309,6 +327,8 @@ def dispatch_browser_job(mesh, data):
 
     if action == "discover":
         return _discover_receivers(mesh)
+    if action == "desk_history":
+        return _desk_history(mesh)
 
     if action == "submit_vector":
         return _submit_vector(mesh, data)
@@ -390,13 +410,22 @@ def _finish_job(mesh, worker, data):
 
 
 def render_browser_dispatch_page(*, receiver_only: bool = False) -> str:
-    title = "OCP Receiver" if receiver_only else "Send a Job to Another Device · OCP"
+    title = "OCP Receiver" if receiver_only else "OCP Desk"
+    control = ADAPTIVE_PANEL.replace(
+        '<a class="secondary-action" href="/device/dispatch">Open receiver page</a>', ''
+    )
+    # Keep low-level routing IDs in the original controls, not in the daily desk.
+    control = control.replace(' + " · " + d.worker_id.slice(0, 16)', '')
+    control = control.replace('Say hello from the iPad in one short sentence.',
+                              'Identify yourself as a local model in one short sentence.')
     metadata = RECEIVER_APP_METADATA if receiver_only else ""
     return (
         BROWSER_DISPATCH_PAGE.replace("{{BROWSER_CLIENT}}", build_browser_client_script())
         .replace("{{DOCUMENT_TITLE}}", title)
         .replace("{{RECEIVER_APP_METADATA}}", metadata)
         .replace("{{BODY_MODE}}", ' class="receiver-app"' if receiver_only else "")
+        .replace("{{DESK_CONTROLS}}", "" if receiver_only else control)
+        .replace("{{LOCAL_CHECKSUM}}", LOCAL_CHECKSUM_SCRIPT)
         .replace("{{SHA256_WORKER}}", SHA256_WORKER_SCRIPT)
         .replace("{{VECTOR_WORKER}}", VECTOR_WORKER_SCRIPT)
         .replace("{{PAGE_VERSION}}", PAGE_VERSION)
@@ -470,6 +499,22 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
     summary{min-height:44px;cursor:pointer;padding:.55rem 0;font-weight:610}
     .tools section{padding:1rem 0;border-top:1px solid var(--line)}
     .tools p{margin:.35rem 0}
+    .quicktools{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line);border:1px solid var(--line);border-radius:15px;padding:0;overflow:hidden;margin-top:1rem}
+    .quicktools>section{min-width:0;padding:1rem 1.15rem;background:#172742}
+    .quicktools h2{margin-bottom:.35rem}.quicktools button{margin-top:.65rem}
+    .quicktools details{margin-top:.24rem}
+    .quiet{font-size:.85rem;color:var(--muted)}
+    .statusline{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;padding:.7rem 0}
+    .statusline button{min-height:42px;padding:.45rem .7rem;border:1px solid #985b63;color:#ffdae1;background:#4c2631}
+    .activity-list{list-style:none;padding:0;margin:.3rem 0}
+    .activity-list li{display:flex;justify-content:space-between;gap:.75rem;padding:.55rem 0;border-bottom:1px solid var(--line)}
+    .activity-list li time{font-size:.8rem;color:var(--muted)}
+    .activity-list li strong{font-size:.88rem}
+    .activity-list li span{min-width:0}.activity-list .success{color:var(--mint)}
+    .adaptive button{background:#243a5c;color:var(--ink)}
+    .adaptive button.danger{background:#4c2631;color:#ffdae1}
+    output:not(:empty){margin:.45rem 0}
+    @media(max-width:600px){.quicktools{grid-template-columns:1fr}}
     label{display:block;margin:.65rem 0 .25rem;font-weight:590}
     button,input,textarea,select{font:inherit;border-radius:10px}
     button{min-height:44px;padding:.58rem .9rem;border:1px solid transparent;font-weight:660;cursor:pointer}
@@ -500,10 +545,10 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
 <body{{BODY_MODE}}>
 <main>
   <header class="mast"><span class="wordmark"><b aria-hidden="true">∿</b> OCP</span><small>Private workspace</small>
-    <nav class="desktop-only" aria-label="Job navigation"><a href="/device/receiver">Receiver</a><a href="/app">Dashboard</a></nav>
+    <nav class="desktop-only" aria-label="Job navigation"><a href="/device/receiver">Receiver</a></nav>
   </header>
   <div class="intro receiver-brand"><h1>OCP Receiver</h1><p>This iPad receives work from your Mac when the app is open.</p></div>
-  <div class="intro desktop-only"><h1>Mac to iPad.</h1><p>Open OCP Receiver on your iPad. Work only moves when you send it.</p></div>
+  <div class="intro desktop-only"><h1>Open Compute</h1><p>Check a file on this Mac, or send work to your iPad.</p></div>
   <section id="receiver-card" class="connection receiver-only" aria-label="Receiver connection">
     <svg class="signal" aria-hidden="true" viewBox="0 0 408 125" fill="none">
         <path d="M17 25h122v76H17zM8 105h140M39 44h77M39 55h53" class="node" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
@@ -540,6 +585,27 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
     </div>
     <footer id="last-receipt" class="last-receipt" hidden></footer>
   </section>
+  <div class="statusline desktop-only" aria-label="Adaptive routing state">
+    <span id="desk-mode" class="quiet" role="status">Checking compute mode…</span>
+    <button id="desk-stop" type="button" hidden>Stop current jobs</button>
+  </div>
+  <div class="quicktools desktop-only">
+    <section aria-labelledby="local-title">
+      <h2 id="local-title">On this Mac</h2>
+      <p class="quiet">A file checksum never leaves this browser.</p>
+      <button type="button" class="subtle" id="desk-local-sample">Run a local sample</button>
+      <details><summary>Check a file</summary>
+        <label for="desk-file">File, up to 64 MiB</label><input type="file" id="desk-file">
+        <button type="button" class="subtle" id="desk-local-run" disabled>Calculate checksum</button>
+      </details>
+      <p id="desk-local-status" role="status"></p><output id="desk-local-result" aria-label="Local SHA-256 fingerprint"></output>
+    </section>
+    <section aria-labelledby="history-title">
+      <h2 id="history-title">Recent jobs</h2>
+      <p id="desk-history-status" class="quiet" role="status">Checking recent jobs…</p>
+      <ul class="activity-list" id="desk-history"></ul>
+    </section>
+  </div>
   <details class="tools desktop-only" id="job-tools">
     <summary>More compute tools</summary>
     <section aria-labelledby="sender-title"><h2 id="sender-title">Send text for a checksum</h2>
@@ -558,7 +624,14 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
       <button type="button" class="subtle" id="rank">Run AI Ranking Sample</button>
       <p role="status" id="rank-status"></p><output id="ranking" aria-label="Ranking result"></output>
     </section>
-    <p><a href="/device">Run on this Mac</a> · <a href="/device/receiver">Open OCP Receiver</a></p>
+  </details>
+  <details class="tools desktop-only" id="desk-controls">
+    <summary>Adaptive settings</summary>
+    {{DESK_CONTROLS}}
+  </details>
+  <details class="tools desktop-only">
+    <summary>Developer details</summary>
+    <p><a href="/desktop/advanced">Classic dashboard</a> · <a href="/live">Inbox and live activity</a> · <a href="/control">Full control</a> · <a href="/mesh/manifest">Protocol manifest</a></p>
   </details>
 </main>
 <script>
@@ -680,6 +753,59 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
     void refreshReadyDevices();
     setInterval(refreshReadyDevices, 2500);
     document.addEventListener("visibilitychange", refreshReadyDevices);
+  }
+  {{LOCAL_CHECKSUM}}
+  if (!receiverOnly && !movingToReceiver) {
+    const labels = {completed:"Complete",failed:"Failed",cancelled:"Cancelled",queued:"Queued",
+      running:"Running",claimed:"Running",resuming:"Resuming",retry_wait:"Retrying"};
+    let historyBusy = false;
+    async function refreshDeskHistory() {
+      if (document.visibilityState !== "visible" || historyBusy) return;
+      historyBusy = true;
+      const status = lookup("desk-history-status"), list = lookup("desk-history");
+      try {
+        const data = await call("desk_history");
+        list.replaceChildren(...data.jobs.map(job => {
+          const row = document.createElement("li"), title = document.createElement("span"),
+            stamp = document.createElement("time"), state = document.createElement("strong");
+          title.textContent = job.label;
+          stamp.dateTime = job.updated_at;
+          const date = new Date(job.updated_at);
+          stamp.textContent = Number.isFinite(date.getTime()) ? " · " + date.toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"}) : "";
+          title.append(stamp);
+          state.textContent = labels[job.status] || "Other";
+          if (job.status === "completed") state.className = "success";
+          row.append(title, state);
+          return row;
+        }));
+        status.textContent = data.jobs.length ? "From your private coordinator" : "No jobs yet.";
+      } catch {
+        status.textContent = "Recent jobs are unavailable.";
+        list.replaceChildren();
+      } finally { historyBusy = false; }
+    }
+    void refreshDeskHistory();
+    setInterval(refreshDeskHistory, 6000);
+    document.addEventListener("visibilitychange", refreshDeskHistory);
+    const file = lookup("desk-file"), sample = lookup("desk-local-sample"), run = lookup("desk-local-run"),
+      result = lookup("desk-local-result"), info = lookup("desk-local-status");
+    let localBusy = false;
+    function syncFile() { sample.disabled = !checksumSupported || localBusy; run.disabled = !checksumSupported || localBusy || !file.files[0]; }
+    file.addEventListener("change", syncFile);
+    function localChecksum(input) {
+      if (!input || localBusy || !checksumSupported) return;
+      if (input.size > 64 * 1024 * 1024) { result.textContent = ""; info.textContent = "Choose a file under 64 MiB."; return; }
+      localBusy = true; syncFile(); result.textContent = ""; info.textContent = "Checking on this Mac…";
+      runLocalChecksum(input, (message, fingerprint) => {
+        result.textContent = fingerprint || "";
+        info.textContent = message;
+        localBusy = false; syncFile();
+      });
+    }
+    sample.addEventListener("click", () => localChecksum(checksumSample));
+    run.addEventListener("click", () => localChecksum(file.files[0]));
+    if (!checksumSupported) info.textContent = checksumHelp;
+    syncFile();
   }
   let wakeLock = null;
   let engine = null;

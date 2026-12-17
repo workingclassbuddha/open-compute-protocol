@@ -240,6 +240,12 @@ class OCPRouteHandlerMixin:
         stream_inbox(self, mesh, params)
 
     def _handle_app_page(self):
+        if os.environ.get("OCP_PRIVATE_OPERATOR_PROXY") == "1":
+            self._send_html(render_browser_dispatch_page())
+            return
+        self._handle_classic_app_page()
+
+    def _handle_classic_app_page(self):
         self._send_html(_build_app_page(self._mesh()))
 
     def _handle_device_jobs_page(self):
@@ -299,7 +305,7 @@ class OCPRouteHandlerMixin:
 
     def _handle_browser_dispatch(self, data):
         mesh = self._mesh()
-        if data.get("action") == "discover" and not _configured_operator_token():
+        if data.get("action") in {"discover", "desk_history"} and not _configured_operator_token():
             bind_host = getattr(mesh, "network_bind_host", None)
             if bind_host and not _is_loopback_client(bind_host):
                 self._send_json(_operator_auth_failure("POST", "/device/dispatch", self), 401)

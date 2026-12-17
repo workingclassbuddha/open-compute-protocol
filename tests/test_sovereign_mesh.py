@@ -5186,14 +5186,31 @@ class SovereignMeshTests(unittest.TestCase):
         dispatch("receive", **ipad)
         self.assertEqual(len(dispatch("discover")["receivers"]), 1)
 
+    def test_private_desk_history_omits_payloads_and_identifiers(self):
+        from server_browser_dispatch import dispatch_browser_job, render_browser_dispatch_page
+
+        mesh = self.make_stack("private-desk").mesh
+        hidden_sample = "fixture payload not shown in the job history"
+        result = mesh.submit_local_job({"kind": "shell.command", "payload": {"command": hidden_sample}})
+        history = dispatch_browser_job(mesh, {"action": "desk_history"})
+        self.assertEqual(len(history["jobs"]), 1)
+        self.assertEqual(set(history["jobs"][0]), {"label", "status", "updated_at"})
+        self.assertEqual(history["jobs"][0]["label"], "Worker job")
+        self.assertNotIn(hidden_sample, json.dumps(history))
+        self.assertNotIn(result["job"]["id"], json.dumps(history))
+        self.assertIn('id="desk-local-sample"', render_browser_dispatch_page())
+        self.assertIn('data-adaptive', render_browser_dispatch_page())
+        self.assertNotIn('aria-labelledby="adaptive-heading"', render_browser_dispatch_page(receiver_only=True))
+
     def test_browser_discovery_needs_operator_auth_on_shared_listener(self):
         from server_http_handlers import OCPRouteHandlerMixin
 
         handler = mock.Mock(client_address=("127.0.0.1", 32123))
         handler._mesh.return_value = SimpleNamespace(network_bind_host="0.0.0.0")
         with mock.patch("server_http_handlers._configured_operator_token", return_value=""):
-            OCPRouteHandlerMixin._handle_browser_dispatch(handler, {"action": "discover"})
-        self.assertEqual(handler._send_json.call_args.args[1], 401)
+            for action in ("discover", "desk_history"):
+                OCPRouteHandlerMixin._handle_browser_dispatch(handler, {"action": action})
+                self.assertEqual(handler._send_json.call_args.args[1], 401)
         self.assertEqual(handler._send_json.call_args.args[0]["error"], "operator authorization required")
 
     def test_browser_dispatch_only_claims_the_selected_workers_job(self):

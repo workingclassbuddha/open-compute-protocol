@@ -32,6 +32,7 @@ GET_ROUTE_GROUPS: dict[str, tuple[RouteSpec, ...]] = {
     "pages": (
         RouteSpec(path="/", handler_name="_handle_app_page"),
         RouteSpec(path="/app", handler_name="_handle_app_page"),
+        RouteSpec(path="/desktop/advanced", handler_name="_handle_classic_app_page"),
         RouteSpec(path="/live", handler_name="_handle_inbox_page"),
         RouteSpec(path="/live/events", handler_name="_handle_inbox_events", argument_kind="params"),
         RouteSpec(path="/device", handler_name="_handle_device_jobs_page"),
