@@ -66,6 +66,7 @@ py-modules = [
   "server_artifacts",
   "server_browser_client",
   "server_browser_dispatch",
+    "server_receiver_app",
   "server_connect",
   "server_contract",
   "server_control",

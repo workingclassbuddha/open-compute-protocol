@@ -389,9 +389,14 @@ def _finish_job(mesh, worker, data):
     return {"status": attempt_result["status"]}
 
 
-def render_browser_dispatch_page() -> str:
+def render_browser_dispatch_page(*, receiver_only: bool = False) -> str:
+    title = "OCP Receiver" if receiver_only else "Send a Job to Another Device · OCP"
+    metadata = RECEIVER_APP_METADATA if receiver_only else ""
     return (
         BROWSER_DISPATCH_PAGE.replace("{{BROWSER_CLIENT}}", build_browser_client_script())
+        .replace("{{DOCUMENT_TITLE}}", title)
+        .replace("{{RECEIVER_APP_METADATA}}", metadata)
+        .replace("{{BODY_MODE}}", ' class="receiver-app"' if receiver_only else "")
         .replace("{{SHA256_WORKER}}", SHA256_WORKER_SCRIPT)
         .replace("{{VECTOR_WORKER}}", VECTOR_WORKER_SCRIPT)
         .replace("{{PAGE_VERSION}}", PAGE_VERSION)
@@ -414,14 +419,21 @@ VECTOR_WORKER_SCRIPT = """
 """.strip()
 
 
+RECEIVER_APP_METADATA = """
+  <meta name="theme-color" content="#071217">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="OCP Receiver">
+  <link rel="manifest" href="/device/receiver.webmanifest">
+  <link rel="apple-touch-icon" href="/device/receiver-icon.png">
+"""
 BROWSER_DISPATCH_PAGE = """<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; worker-src 'self' blob:; child-src blob:; connect-src 'self' https://huggingface.co https://*.huggingface.co https://*.hf.co https://raw.githubusercontent.com; form-action 'none'; base-uri 'none'">
-  <title>Send a Job to Another Device · OCP</title>
+        content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src 'self'; manifest-src 'self'; worker-src 'self' blob:; child-src blob:; connect-src 'self' https://huggingface.co https://*.huggingface.co https://*.hf.co https://raw.githubusercontent.com; form-action 'none'; base-uri 'none'">
+  <title>{{DOCUMENT_TITLE}}</title>{{RECEIVER_APP_METADATA}}
   <style>
     :root { color-scheme: dark; font: 100%/1.5 system-ui, sans-serif; color: #ecf4f6; background: #071217; }
     main { max-width: 42rem; margin: 0 auto; padding: clamp(1rem, 5vw, 3rem); }
@@ -438,19 +450,37 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
     button:disabled { opacity: .5; cursor: default; }
     output { display: block; font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
     [role=status] { margin-bottom: 0; }
+    .receiver-brand, .receiver-hint { display: none; }
+    .receiver-app main { max-width: 29rem; padding: clamp(1rem, 5vw, 2.5rem); }
+    .receiver-app .desktop-only, .receiver-app #link-box, .receiver-app #device-summary { display: none; }
+    .receiver-app .receiver-brand, .receiver-app .receiver-hint { display: block; }
+    .receiver-app .receiver-brand { margin: 1.5rem 0 1rem; }
+    .receiver-symbol { display: block; width: 56px; height: 56px; border-radius: 15px; }
+    .receiver-app section { padding: 1.25rem; }
+    .receiver-app #receiver-status { font-size: 1.15rem; font-weight: 650; color: #ecf4f6; }
+    .receiver-app #start, .receiver-app #stop { min-height: 48px; }
+    .receiver-app #stop:disabled, .receiver-app #start.receiving { display: none; }
+    .receiver-hint { font-size: .92rem; }
+    .receiver-app #stop { color: #ecf4f6; background: #253941; }
   </style>
 </head>
-<body>
+<body{{BODY_MODE}}>
 <main>
-  <nav aria-label="Job navigation">
+  <header class="receiver-brand">
+    <img class="receiver-symbol" src="/device/receiver-icon.png" width="56" height="56" alt="">
+    <h1>OCP Receiver</h1>
+    <p>Receive jobs from your Mac over your private connection.</p>
+  </header>
+  <nav class="desktop-only" aria-label="Job navigation">
     <a href="/app">← Jobs</a>
     <a href="/device">Run on This Device</a>
   </nav>
-  <h1>Send a Job to Another Device</h1>
-  <p>Send text for another browser to checksum. OCP carries the text and result between the two devices.</p>
+  <h1 class="desktop-only">Send a Job to Another Device</h1>
+  <p class="desktop-only">Send text for another browser to checksum. OCP carries the text and result between the two devices.</p>
   <section aria-labelledby="receiver-title">
     <h2 id="receiver-title">Receive on this device</h2>
-    <p>Enable this browser once. OCP remembers it and resumes receiving when you reopen this visible page.</p>
+    <p class="desktop-only">Enable this browser once. OCP remembers it and resumes receiving when you reopen this visible page.</p>
+    <p class="receiver-hint">Keep this app on screen while waiting for or running jobs. If it closes, open it again to reconnect.</p>
     <button type="button" id="start">Start Receiving</button>
     <button type="button" id="stop" disabled>Stop Receiving</button>
     <details id="link-box" hidden>
@@ -464,8 +494,9 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
     <p id="ai-status" hidden></p>
     <output id="device-summary" aria-label="What this device offers OCP"></output>
   </section>
-  <section aria-labelledby="sender-title">
+  <section class="desktop-only" aria-labelledby="sender-title">
     <h2 id="sender-title">Send to a receiver</h2>
+    <button type="button" id="test-ipad" hidden>Test iPad connection</button>
     <label for="ready-receivers">Ready devices</label>
     <select id="ready-receivers" aria-describedby="ready-status">
       <option value="">Choose a device</option>
@@ -483,7 +514,7 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
     <output id="fingerprint" aria-label="SHA-256 fingerprint"></output>
     <button type="button" id="copy-result" hidden>Copy Checksum</button>
   </section>
-  <section aria-labelledby="vector-title">
+  <section class="desktop-only" aria-labelledby="vector-title">
     <h2 id="vector-title">Automatic AI task</h2>
     <p>Rank three sample embeddings by similarity. OCP chooses a compatible visible browser or a host worker.</p>
     <button type="button" id="rank">Run AI Ranking Sample</button>
@@ -502,9 +533,14 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
   const start = lookup("start");
   const stop = lookup("stop");
   const send = lookup("send");
+  const testIpad = lookup("test-ipad");
+  let singleIpad = "";
+  let sending = false;
   const receiverStatus = lookup("receiver-status");
   const sendStatus = lookup("send-status");
   const target = lookup("target");
+  const receiverOnly = document.body.classList.contains("receiver-app");
+  if (receiverOnly) lookup("receiver-status").textContent = "Not receiving yet.";
   const picker = lookup("ready-receivers");
   const readyStatus = lookup("ready-status");
   const manualTarget = lookup("manual-target");
@@ -555,9 +591,14 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
         picker.replaceChildren(...entries);
         picker.value = options.some(row => row.worker_id === selected) ? selected : "";
       }
-      showReadyStatus(options.length ? "Choose a ready device." :
+      const ipads = options.filter(row => row.label === "iPad");
+      singleIpad = ipads.length === 1 ? ipads[0].worker_id : "";
+      testIpad.hidden = !singleIpad;
+      showReadyStatus(singleIpad ? "iPad ready." : options.length ? "Choose a ready device." :
         "Open OCP on the other device and tap Start Receiving once. Keep that page visible.");
     } catch (error) {
+      singleIpad = "";
+      testIpad.hidden = true;
       if (picker.options.length !== 1) picker.replaceChildren(new Option("Choose a device", ""));
       showReadyStatus(/authorization required|401|403/i.test(error.message) ?
         "This page isn't authorized to discover devices. Open OCP from its authorized launcher or private gateway." :
@@ -566,9 +607,11 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
       discoveryPending = false;
     }
   }
-  void refreshReadyDevices();
-  setInterval(refreshReadyDevices, 2500);
-  document.addEventListener("visibilitychange", refreshReadyDevices);
+  if (!receiverOnly) {
+    void refreshReadyDevices();
+    setInterval(refreshReadyDevices, 2500);
+    document.addEventListener("visibilitychange", refreshReadyDevices);
+  }
   let wakeLock = null;
   let engine = null;
   let engineModel = "";
@@ -730,13 +773,20 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
   }
 
   async function receive(credentials) {
+    let waitingForFirstPoll = receiverOnly;
+    let connectionWasLost = false;
     while (receiver === credentials) {
       if (document.visibilityState !== "visible") {
         await pause(1000);
         continue;
       }
       try {
-        const job = await call("receive", { ...credentials, wait_seconds: 10 });
+        const job = await call("receive", { ...credentials, wait_seconds: waitingForFirstPoll ? 0 : 10 });
+        if (receiverOnly && receiver === credentials && (connectionWasLost || waitingForFirstPoll)) {
+          receiverStatus.textContent = "Ready for jobs from your Mac.";
+          connectionWasLost = false;
+          waitingForFirstPoll = false;
+        }
         if (job.page_version && job.page_version !== PAGE_VERSION && job.status !== "claimed") {
           receiverStatus.textContent = "OCP updated this page. Reloading…";
           location.reload();
@@ -767,7 +817,12 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
             : "The last job failed. Ready for another.";
         }
       } catch (error) {
-        if (receiver === credentials) receiverStatus.textContent = error.message;
+        if (receiver === credentials) {
+          connectionWasLost = true;
+          receiverStatus.textContent = receiverOnly ?
+            (/authorization required|401|403/i.test(error.message) ? "Private access required. Check that Tailscale is connected." :
+              "Connection interrupted. Reconnecting…") : error.message;
+        }
         await pause(2000);
       }
     }
@@ -798,10 +853,12 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
       lookup("receiver-link").value = link.href;
       lookup("link-box").hidden = false;
       stop.disabled = false;
-      receiverStatus.textContent = "Ready to receive on this device.";
+      start.classList.add("receiving");
+      receiverStatus.textContent = receiverOnly ? "Connecting to your Mac…" : "Ready to receive on this device.";
       void receive(receiver);
     } catch (error) {
-      receiverStatus.textContent = error.message;
+      receiverStatus.textContent = receiverOnly && /authorization required|401|403/i.test(error.message) ?
+        "Private access required. Check that Tailscale is connected." : error.message;
       if (saved && /^Browser receiver not found|^Invalid browser receiver credentials/.test(error.message)) remember(null);
       start.disabled = false;
     }
@@ -810,12 +867,13 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
   stop.onclick = async () => {
     const credentials = receiver;
     receiver = null;
+    start.classList.remove("receiving");
     remember(null);
     stop.disabled = true;
     lookup("link-box").hidden = true;
     try {
       await call("stop", credentials);
-      receiverStatus.textContent = "Receiver stopped.";
+      receiverStatus.textContent = receiverOnly ? "Paused. Tap Start Receiving to reconnect." : "Receiver stopped.";
     } catch (error) {
       receiverStatus.textContent = error.message;
     } finally {
@@ -847,22 +905,28 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
     }
   };
 
-  send.onclick = async () => {
-    send.disabled = true;
+  const ipadTestText = "OCP private iPad connection test";
+  const ipadTestHash = "ff09358fd1a635056bc334322a1006f49b91b725686187e100615e671f4b2661";
+  async function sendChecksum(id, text, quickTest = false) {
+    if (sending) return;
+    sending = true;
+    send.disabled = testIpad.disabled = true;
     fingerprintOutput.textContent = "";
     copyResult.hidden = true;
     try {
-      let id = picker.value || target.value.trim();
       if (id.includes("://")) id = new URL(id).searchParams.get("worker") || "";
       if (!validReceiver.test(id)) throw new Error("Choose a ready device first.");
-      const job = await call("send", { worker_id: id, text: lookup("text").value });
+      const job = await call("send", { worker_id: id, text });
       if (job.status !== "queued") throw new Error("OCP could not queue this job.");
       sendStatus.textContent = "Queued for the selected browser…";
       for (let check = 0; check < 45; check++) {
         await pause();
         const result = await call("status", { job_id: job.job_id });
         if (result.status === "completed") {
-          sendStatus.textContent = "Completed on the receiving browser.";
+          if (quickTest && (result.worker_id !== id || result.fingerprint !== ipadTestHash)) {
+            throw new Error("The iPad test did not return the expected receipt.");
+          }
+          sendStatus.textContent = quickTest ? "Verified on iPad." : "Completed on the receiving browser.";
           fingerprintOutput.textContent = result.fingerprint;
           copyResult.hidden = false;
           return;
@@ -876,9 +940,12 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
     } catch (error) {
       sendStatus.textContent = error.message;
     } finally {
-      send.disabled = false;
+      sending = false;
+      send.disabled = testIpad.disabled = false;
     }
-  };
+  }
+  send.onclick = () => sendChecksum(picker.value || target.value.trim(), lookup("text").value);
+  testIpad.onclick = () => { if (singleIpad) void sendChecksum(singleIpad, ipadTestText, true); };
 
   lookup("rank").onclick = async (event) => {
     const button = event.currentTarget;

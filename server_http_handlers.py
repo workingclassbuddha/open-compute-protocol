@@ -14,6 +14,7 @@ from server_app_history import (
 )
 from server_app_status import build_app_status as _build_app_status
 from server_browser_dispatch import dispatch_browser_job, render_browser_dispatch_page
+from server_receiver_app import RECEIVER_ICON, receiver_manifest
 from server_artifacts import (
     get_artifact_from_path as _get_artifact_from_path_impl,
     list_artifacts as _list_artifacts_impl,
@@ -246,6 +247,20 @@ class OCPRouteHandlerMixin:
 
     def _handle_browser_dispatch_page(self):
         self._send_html(render_browser_dispatch_page())
+
+    def _handle_receiver_app(self):
+        self._send_html(render_browser_dispatch_page(receiver_only=True))
+
+    def _handle_receiver_manifest(self):
+        self._send_manifest_json(receiver_manifest())
+
+    def _handle_receiver_icon(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "image/png")
+        self.send_header("Content-Length", str(len(RECEIVER_ICON)))
+        self.end_headers()
+        self.wfile.write(RECEIVER_ICON)
+
 
     def _handle_webllm_bundle(self):
         bundle = Path(__file__).resolve().parent / "vendor" / "web-llm" / "web-llm.js"
