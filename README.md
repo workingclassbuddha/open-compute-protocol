@@ -162,13 +162,11 @@ python3 -m pip install -e .
 python3 scripts/start_ocp_easy.py
 ```
 
-Then open the OCP app:
+**First run, on this device:** open `http://127.0.0.1:8421/device` and choose **Run Sample**. Look for **Completed on this device.** and a 64-character SHA-256 checksum. This checks local browser execution, not offloading or worker setup.
 
-```text
-http://127.0.0.1:8421/
-```
+This walkthrough uses the current source checkout. The older [v0.1.4 desktop alpha](https://github.com/workingclassbuddha/open-compute-protocol/releases/tag/v0.1.4) does not include `/device`.
 
-If the deck is empty on a fresh node, seed demo activity in a second terminal:
+To explore the Jobs dashboard instead, open `http://127.0.0.1:8421/`. If it is empty, seed demo activity in a second terminal:
 
 ```bash
 python3 scripts/seed_control_demo.py --base-url http://127.0.0.1:8421
