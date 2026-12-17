@@ -239,6 +239,8 @@ An AI or script can also submit the bounded [vector-ranking job](./docs/OCP_HTTP
 | **Another device** | Open **Send or Receive a Job** on both devices using the same authorized coordinator. Select **Start Receiving** once on the receiver, then choose it from **Ready devices** on the sender and send a text checksum (up to 16 KiB UTF-8). Reopening the receiver page in the same browser resumes receiving. A manual receiver link or ID is available as a fallback. |
 | **OCP worker** | Choose **Run on Best Device** to schedule a shell proof. Start the local node with `python3 server.py --host 127.0.0.1 --run-default-worker` to let its default worker process queued jobs. |
 
+On an owner-configured private gateway, the Mac desk puts local samples, private receiver discovery, recent job outcomes and adaptive settings on one page. The tablet receiver can be added to its Home Screen. Enable it once in that installed app and leave it visible to receive work. Adaptive modes route supported, submitted OCP jobs; they do not move arbitrary Mac apps or automatically send your files. Private jobs and local file checks stay local. Maximum Compute may favor a ready receiver over a faster local run.
+
 Localhost supports the same-device demo. Use HTTPS on a trusted network to try the browser receiver from another device, and keep the receiver tab visible while it works. For a network-reachable node, configure operator authorization and supply the credential through the authorized browser link. The browser dispatch lane supports text checksums and bounded vector ranking. See [operator authorization](./docs/OPERATOR_AUTH.md) and the [security model](./docs/SECURITY_MODEL.md).
 
 ### Desktop launchers

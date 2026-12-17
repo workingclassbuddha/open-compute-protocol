@@ -306,8 +306,9 @@ class OCPRouteHandlerMixin:
     def _handle_browser_dispatch(self, data):
         mesh = self._mesh()
         if data.get("action") in {"discover", "desk_history"} and not _configured_operator_token():
-            bind_host = getattr(mesh, "network_bind_host", None)
-            if bind_host and not _is_loopback_client(bind_host):
+            bound = getattr(getattr(self, "server", None), "server_address", None)
+            bind_host = bound[0] if isinstance(bound, tuple) and bound else getattr(mesh, "network_bind_host", None)
+            if not bind_host or not _is_loopback_client(bind_host):
                 self._send_json(_operator_auth_failure("POST", "/device/dispatch", self), 401)
                 return
         self._send_json(dispatch_browser_job(mesh, data))

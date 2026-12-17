@@ -620,7 +620,7 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
       <button type="button" class="subtle" id="copy-result" hidden>Copy Checksum</button>
     </section>
     <section aria-labelledby="vector-title"><h2 id="vector-title">AI ranking sample</h2>
-      <p>Rank three sample vectors on a compatible device.</p>
+      <p>Rank three sample vectors. Your current compute mode picks the device automatically.</p>
       <button type="button" class="subtle" id="rank">Run AI Ranking Sample</button>
       <p role="status" id="rank-status"></p><output id="ranking" aria-label="Ranking result"></output>
     </section>
@@ -1192,27 +1192,37 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
     output.textContent = "";
     status.textContent = "Choosing a worker…";
     try {
-      const placed = await call("submit_vector", {
-        query: [1, 0, 0],
-        candidates: [[0, 1, 0], [1, 0, 0], [0.6, 0.8, 0]]
+      const placed = await fetchJson("/mesh/offload/run", {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({kind:"ai.vector_rank", prefer:"auto", wait_seconds:0,
+          query:[1,0,0], candidates:[[0,1,0],[1,0,0],[0.6,0.8,0]]}),
       });
-      if (placed.status !== "queued") throw new Error("OCP could not queue the ranking job.");
-      const runtime = placed.runtime === "browser" ? "browser" : "host worker";
-      status.textContent = "Assigned to " + runtime + " (" + placed.worker_id + ").";
+      const device = placed.decision?.worker?.device_kind;
+      const location = placed.placement === "local" ? "this Mac" :
+        device === "ipad" ? "iPad" : "the receiving device";
+      const showResult = (result) => {
+        status.textContent = "Completed on " + location + ".";
+        output.textContent = result.ranking.map(({ index, score }) =>
+          "Candidate " + (index + 1) + " · " + score.toFixed(3)).join("  /  ");
+      };
+      if (placed.status === "completed") { showResult(placed); return; }
+      if (!placed.job_id || placed.status !== "queued") throw new Error("No eligible device could accept this job.");
+      status.textContent = "Assigned to " + location + ".";
       for (let check = 0; check < 35; check++) {
         await pause();
         const result = await call("status", { job_id: placed.job_id });
         if (result.status === "completed") {
-          status.textContent = "Completed on " + runtime + " (" + placed.worker_id + ").";
-          output.textContent = result.ranking.map(({ index, score }) =>
-            "Candidate " + (index + 1) + " · " + score.toFixed(3)).join("  /  ");
+          if (result.worker_id !== placed.decision?.worker?.worker_id) {
+            throw new Error("The receiving device could not be verified.");
+          }
+          showResult(result);
           return;
         }
-        if (!["queued", "running", "retry_wait"].includes(result.status)) {
+        if (!["queued", "running", "retry_wait","resuming"].includes(result.status)) {
           throw new Error("The job ended with status " + result.status + ".");
         }
       }
-      status.textContent = "The job is still pending (" + placed.job_id + ").";
+      status.textContent = "This job is still pending. Check that the receiver is open.";
     } catch (error) {
       status.textContent = error.message;
     } finally {
