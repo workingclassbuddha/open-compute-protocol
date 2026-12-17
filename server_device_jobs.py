@@ -15,6 +15,41 @@ SHA256_WORKER_SCRIPT = """
 """.strip()
 
 
+# Shared by Jobs and /device. Only the isolated /device page accepts user files.
+LOCAL_CHECKSUM_SCRIPT = """
+    const checksumSupported = window.isSecureContext && typeof Worker === "function" && !!window.crypto?.subtle;
+    const checksumHelp = "For local checksums, open OCP on localhost or over HTTPS in a current browser.";
+    const checksumSample = new Blob(["OCP on-device proof"]);
+    const expectedSampleHash = "b505aaa9957e02a98c8cf7b5c07448876ec48a9737fc8ebb6e3e2cfd20148c0d";
+    function runLocalChecksum(file, finish) {
+      let url, worker;
+      function complete(message, fingerprint) {
+        if (worker) worker.terminate();
+        if (url) URL.revokeObjectURL(url);
+        finish(message, fingerprint);
+      }
+      try {
+        const workerScript = `{{SHA256_WORKER}}`;
+        url = URL.createObjectURL(new Blob([workerScript], { type: "text/javascript" }));
+        worker = new Worker(url);
+        worker.onmessage = ({ data }) => {
+          if (data.error) {
+            complete(data.error);
+          } else if (file === checksumSample && data.fingerprint !== expectedSampleHash) {
+            complete("Sample failed: the SHA-256 checksum did not match.");
+          } else {
+            complete("Completed on this device.", data.fingerprint);
+          }
+        };
+        worker.onerror = () => complete("This browser could not complete the local job.");
+        worker.postMessage(file);
+      } catch {
+        complete("This browser could not start the local job.");
+      }
+    }
+""".strip().replace("{{SHA256_WORKER}}", SHA256_WORKER_SCRIPT)
+
+
 def render_device_jobs_page() -> str:
     return """<!doctype html>
 <html lang="en">
@@ -79,18 +114,16 @@ def render_device_jobs_page() -> str:
     const status = document.querySelector("#status");
     const result = document.querySelector("#result");
     const digest = document.querySelector("#digest");
-    const supported = window.isSecureContext && typeof Worker === "function" && !!window.crypto?.subtle;
-    if (!supported) {
+    {{LOCAL_CHECKSUM}}
+    if (!checksumSupported) {
       sample.disabled = true;
       fileInput.disabled = true;
-      status.textContent = "Open this page over HTTPS in a current browser.";
+      status.textContent = checksumHelp;
     }
-
-    const workerScript = `{{SHA256_WORKER}}`;
 
     let busy = false;
     fileInput.addEventListener("change", () => {
-      run.disabled = !supported || busy || !fileInput.files.length;
+      run.disabled = !checksumSupported || busy || !fileInput.files.length;
       result.hidden = true;
       status.textContent = "";
     });
@@ -106,7 +139,7 @@ def render_device_jobs_page() -> str:
     }
 
     function calculate(file) {
-      if (!file || !supported || busy) return;
+      if (!file || !checksumSupported || busy) return;
       result.hidden = true;
       if (file.size > 64 * 1024 * 1024) {
         status.textContent = "Choose a file of 64 MiB or less.";
@@ -118,36 +151,11 @@ def render_device_jobs_page() -> str:
       sample.disabled = true;
       status.textContent = "Calculating on this device…";
 
-      const url = URL.createObjectURL(new Blob([workerScript], { type: "text/javascript" }));
-      let worker;
-      try {
-        worker = new Worker(url);
-      } catch {
-        URL.revokeObjectURL(url);
-        finish("This browser could not start the local job.");
-        return;
-      }
-      function closeWorker() {
-        worker.terminate();
-        URL.revokeObjectURL(url);
-      }
-      worker.onmessage = ({ data }) => {
-        closeWorker();
-        if (data.error) {
-          finish(data.error);
-          return;
-        }
-        finish("Completed on this device.", data.fingerprint);
-      };
-      worker.onerror = () => {
-        closeWorker();
-        finish("This browser could not complete the local job.");
-      };
-      worker.postMessage(file);
+      runLocalChecksum(file, finish);
     }
 
     run.addEventListener("click", () => calculate(fileInput.files[0]));
-    sample.addEventListener("click", () => calculate(new Blob(["OCP on-device proof"])));
+    sample.addEventListener("click", () => calculate(checksumSample));
   </script>
 </body>
-</html>""".replace("{{SHA256_WORKER}}", SHA256_WORKER_SCRIPT)
+</html>""".replace("{{LOCAL_CHECKSUM}}", LOCAL_CHECKSUM_SCRIPT)

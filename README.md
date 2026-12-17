@@ -158,15 +158,20 @@ Some devices are powerful. Some are private. Some are fragile. Some are approval
 ```bash
 git clone https://github.com/workingclassbuddha/open-compute-protocol.git
 cd open-compute-protocol
-python3 -m pip install -e .
 python3 scripts/start_ocp_easy.py
 ```
 
-**First run, on this device:** open `http://127.0.0.1:8421/device` and choose **Run Sample**. Look for **Completed on this device.** and a 64-character SHA-256 checksum. This checks local browser execution, not offloading or worker setup.
+If you installed the current package in a Python environment, run `ocp-easy` instead.
+
+**First run:** choose **Run Sample** on the Jobs screen that opens, or use the OCP app URL printed by the launcher. **Sample verified in this browser** means the built-in sample matched its expected SHA-256 checksum. This runs in the browser, not on a queued worker or a second device.
+
+Choose **Check a File** to calculate your own checksum. The file stays in your browser.
+
+If port 8421 is already in use, the default local launcher opens OCP on a free local port. An explicit `--port` or `OCP_PORT` is never changed.
 
 This walkthrough uses the current source checkout. The older [v0.1.4 desktop alpha](https://github.com/workingclassbuddha/open-compute-protocol/releases/tag/v0.1.4) does not include `/device`.
 
-To explore the Jobs dashboard instead, open `http://127.0.0.1:8421/`. If it is empty, seed demo activity in a second terminal:
+Optional: seed demo activity in a second terminal (use the host and port printed by the launcher):
 
 ```bash
 python3 scripts/seed_control_demo.py --base-url http://127.0.0.1:8421
@@ -231,8 +236,10 @@ An AI or script can also submit the bounded [vector-ranking job](./docs/OCP_HTTP
 | Where it runs | What you can try |
 | --- | --- |
 | **This device** | Open `/device` and run a sample or calculate a SHA-256 checksum for a file up to 64 MiB. The browser processes the file locally after the page loads. |
-| **Another device** | Open `/device/dispatch` on the receiver, select **Start Receiving**, and share its link. Open that link on the sender to queue a text checksum (up to 16 KiB UTF-8). The coordinator carries the text and result, and the receiving browser performs the checksum. |
+| **Another device** | Open **Send or Receive a Job** on both devices using the same authorized coordinator. Select **Start Receiving** once on the receiver, then choose it from **Ready devices** on the sender and send a text checksum (up to 16 KiB UTF-8). Reopening the receiver page in the same browser resumes receiving. A manual receiver link or ID is available as a fallback. |
 | **OCP worker** | Choose **Run on Best Device** to schedule a shell proof. Start the local node with `python3 server.py --host 127.0.0.1 --run-default-worker` to let its default worker process queued jobs. |
+
+On an owner-configured private gateway, the Mac desk puts local samples, private receiver discovery, recent job outcomes and adaptive settings on one page. The tablet receiver can be added to its Home Screen. Enable it once in that installed app and leave it visible to receive work. Adaptive modes route supported, submitted OCP jobs; they do not move arbitrary Mac apps or automatically send your files. Private jobs and local file checks stay local. Maximum Compute may favor a ready receiver over a faster local run.
 
 Localhost supports the same-device demo. Use HTTPS on a trusted network to try the browser receiver from another device, and keep the receiver tab visible while it works. For a network-reachable node, configure operator authorization and supply the credential through the authorized browser link. The browser dispatch lane supports text checksums and bounded vector ranking. See [operator authorization](./docs/OPERATOR_AUTH.md) and the [security model](./docs/SECURITY_MODEL.md).
 

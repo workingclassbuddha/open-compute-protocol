@@ -7,6 +7,7 @@ from typing import Any
 from mesh import SovereignMesh
 from server_app_adaptive import ADAPTIVE_PANEL
 from server_browser_client import build_browser_client_script
+from server_device_jobs import LOCAL_CHECKSUM_SCRIPT
 
 
 def _node_summary(mesh: SovereignMesh) -> dict[str, Any]:
@@ -182,7 +183,11 @@ def build_app_page(mesh: SovereignMesh) -> str:
       font-weight: 650;
       cursor: pointer;
     }}
-    .job-card:first-child a {{ background: var(--green); color: #071711; border-color: var(--green); }}
+    .local-actions {{ display: flex; flex-wrap: wrap; gap: 8px; }}
+    .job-card details {{ max-width: 100%; margin-top: 8px; overflow-wrap: anywhere; }}
+    .job-card summary {{ cursor: pointer; color: var(--blue); line-height: 2.75rem; }}
+    .job-card:first-child button {{ background: var(--green); color: #071711; border-color: var(--green); }}
+    .job-card button[hidden] {{ display: none; }}
     .job-card button:disabled {{ opacity: 0.6; cursor: wait; }}
     .job-card a:hover, .job-card button:not(:disabled):hover {{ box-shadow: 0 0 0 1px currentColor; }}
     .job-card a:focus-visible, button:focus-visible, summary:focus-visible {{
@@ -631,8 +636,15 @@ def build_app_page(mesh: SovereignMesh) -> str:
         <div class="job-grid">
           <article class="job-card">
             <h2>This device</h2>
-            <p>Calculate a file checksum in this browser. The file stays on this device.</p>
-            <a href="/device">Run on This Device</a>
+            <p data-sample-status role="status">Try a sample or check a file in this browser. No uploads or pairing.</p>
+            <div class="local-actions">
+              <button type="button" data-run-sample>Run Sample</button>
+              <a href="/device">Check a File</a>
+            </div>
+            <details data-sample-result hidden>
+              <summary>Sample SHA-256</summary>
+              <code></code>
+            </details>
           </article>
           <article class="job-card">
             <h2>Another device</h2>
@@ -783,6 +795,29 @@ def build_app_page(mesh: SovereignMesh) -> str:
 
   <script>
 {browser_client_js}
+
+{LOCAL_CHECKSUM_SCRIPT}
+    const sampleButton = document.querySelector("[data-run-sample]");
+    const sampleStatus = document.querySelector("[data-sample-status]");
+    const sampleResult = document.querySelector("[data-sample-result]");
+    if (!checksumSupported) {{
+      sampleButton.hidden = true;
+      sampleStatus.textContent = checksumHelp;
+    }}
+    sampleButton.addEventListener("click", () => {{
+      sampleButton.disabled = true;
+      sampleResult.hidden = true;
+      sampleResult.open = false;
+      sampleStatus.textContent = "Checking the sample in this browser…";
+      runLocalChecksum(checksumSample, (message, fingerprint) => {{
+        sampleButton.disabled = false;
+        sampleResult.querySelector("code").textContent = fingerprint || "";
+        sampleResult.hidden = !fingerprint;
+        sampleStatus.textContent = fingerprint
+          ? "Sample verified in this browser. Try your own file next."
+          : message;
+      }});
+    }});
 
     const tabs = Array.from(document.querySelectorAll("[data-tab]"));
     const modules = Array.from(document.querySelectorAll(".module"));

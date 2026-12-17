@@ -23,3 +23,12 @@ jobs:
         run: python3 server.py --help
       - name: Check starter help
         run: ./scripts/start_ocp.sh --help
+      - name: Check installed wheel outside the checkout
+        run: |
+          smoke_dir=$(mktemp -d)
+          python -m pip wheel --no-deps --wheel-dir "$smoke_dir/wheels" .
+          python -m venv "$smoke_dir/venv"
+          "$smoke_dir/venv/bin/python" -m pip install --no-index --no-deps "$smoke_dir"/wheels/*.whl
+          cd "$smoke_dir"
+          env -u PYTHONPATH "$smoke_dir/venv/bin/ocp" --help
+          env -u PYTHONPATH "$smoke_dir/venv/bin/ocp-easy" --help

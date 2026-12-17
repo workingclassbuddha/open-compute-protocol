@@ -81,6 +81,12 @@ window.addEventListener("DOMContentLoaded", () => {
       ? sample.battery_percent + "% " + (sample.on_battery ? "on battery" : "plugged in") : "–";
     root.querySelectorAll("[data-ad-mode]").forEach((button) =>
       button.setAttribute("aria-pressed", String(button.dataset.adMode === status.mode)));
+    const deskMode = document.getElementById("desk-mode");
+    const deskStop = document.getElementById("desk-stop");
+    const names = {independent:"Independent",standby:"Standby",adaptive:"Adaptive Assist",maximum:"Maximum Compute"};
+    if (deskMode) deskMode.textContent = "Compute mode: " + (names[status.mode] || "Unknown");
+    if (deskStop) deskStop.hidden = !["adaptive","maximum","standby"].includes(status.mode);
+
     const devices = (status.devices && status.devices["ai.vector_rank"]) || [];
     const ai = new Set(((status.devices && status.devices["ai.generate"]) || []).map((d) => d.worker_id));
     list($("[data-ad-devices]"), devices.map((d) =>
@@ -127,6 +133,10 @@ window.addEventListener("DOMContentLoaded", () => {
     try { const result = await post("/mesh/offload/stop-all", { reason: "app_stop_button" }); show("Stopped " + result.count + " job(s)."); }
     catch (error) { show(error.message); }
     refresh();
+  });
+  document.getElementById("desk-stop")?.addEventListener("click", () => {
+    document.getElementById("desk-controls").open = true;
+    $("[data-ad-stop]").click();
   });
   refresh();
   setInterval(() => { if (document.visibilityState === "visible") refresh(); }, 5000);

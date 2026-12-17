@@ -32,6 +32,7 @@ import server_connect
 import server_control
 import server_control_page
 import server_contract
+import server_device_jobs
 import server_missions
 import server_ops
 import server_routes
@@ -5151,6 +5152,67 @@ class SovereignMeshTests(unittest.TestCase):
         self.assertIn("/mesh/control/stream", probe.payload)
         self.assertIn("/mesh/notifications", probe.payload)
 
+    def test_browser_discovery_lists_only_recent_authenticated_pollers(self):
+        import time
+
+        from mesh_protocol import MeshPolicyError
+        from server_browser_dispatch import dispatch_browser_job, READY_FOR
+
+        mesh = self.make_stack("browser-discovery").mesh
+        def dispatch(action, **data):
+            return dispatch_browser_job(mesh, {"action": action, **data})
+
+        self.assertEqual(dispatch("discover"), {"receivers": []})
+        ipad = dispatch("register", device={"user_agent": "Safari on iPad", "platform": "iPad"})
+        dispatch("register", device={"user_agent": "Macintosh"})
+        mesh.register_worker(worker_id="desktop-worker", capabilities=["shell"])
+        self.assertEqual(dispatch("discover"), {"receivers": []})
+        start = time.monotonic()
+        with mock.patch("server_browser_dispatch.time.monotonic", return_value=start):
+            with self.assertRaisesRegex(MeshPolicyError, "Invalid browser receiver credentials"):
+                dispatch("receive", worker_id=ipad["worker_id"], receiver_token="invalid")
+            self.assertEqual(dispatch("discover"), {"receivers": []})
+            self.assertEqual(dispatch("receive", **ipad)["status"], "idle")
+            self.assertEqual(dispatch("discover"), {
+                "receivers": [{"worker_id": ipad["worker_id"], "label": "iPad"}],
+            })
+        with mock.patch("server_browser_dispatch.time.monotonic", return_value=start + READY_FOR.total_seconds() + 1):
+            self.assertEqual(dispatch("discover"), {"receivers": []})
+        dispatch("receive", **ipad)
+        dispatch("stop", **ipad)
+        self.assertEqual(dispatch("discover"), {"receivers": []})
+        dispatch("resume", **ipad)
+        self.assertEqual(dispatch("discover"), {"receivers": []})
+        dispatch("receive", **ipad)
+        self.assertEqual(len(dispatch("discover")["receivers"]), 1)
+
+    def test_private_desk_history_omits_payloads_and_identifiers(self):
+        from server_browser_dispatch import dispatch_browser_job, render_browser_dispatch_page
+
+        mesh = self.make_stack("private-desk").mesh
+        hidden_sample = "fixture payload not shown in the job history"
+        result = mesh.submit_local_job({"kind": "shell.command", "payload": {"command": hidden_sample}})
+        history = dispatch_browser_job(mesh, {"action": "desk_history"})
+        self.assertEqual(len(history["jobs"]), 1)
+        self.assertEqual(set(history["jobs"][0]), {"label", "status", "updated_at"})
+        self.assertEqual(history["jobs"][0]["label"], "Worker job")
+        self.assertNotIn(hidden_sample, json.dumps(history))
+        self.assertNotIn(result["job"]["id"], json.dumps(history))
+        self.assertIn('id="desk-local-sample"', render_browser_dispatch_page())
+        self.assertIn('data-adaptive', render_browser_dispatch_page())
+        self.assertNotIn('aria-labelledby="adaptive-heading"', render_browser_dispatch_page(receiver_only=True))
+
+    def test_browser_discovery_needs_operator_auth_on_shared_listener(self):
+        from server_http_handlers import OCPRouteHandlerMixin
+
+        handler = mock.Mock(client_address=("127.0.0.1", 32123))
+        handler._mesh.return_value = SimpleNamespace(network_bind_host="0.0.0.0")
+        with mock.patch("server_http_handlers._configured_operator_token", return_value=""):
+            for action in ("discover", "desk_history"):
+                OCPRouteHandlerMixin._handle_browser_dispatch(handler, {"action": action})
+                self.assertEqual(handler._send_json.call_args.args[1], 401)
+        self.assertEqual(handler._send_json.call_args.args[0]["error"], "operator authorization required")
+
     def test_browser_dispatch_only_claims_the_selected_workers_job(self):
         from hashlib import sha256
 
@@ -5422,7 +5484,8 @@ class SovereignMeshTests(unittest.TestCase):
         self.assertEqual(probe.content_type, "text/html; charset=utf-8")
         self.assertIn("OCP App", probe.payload)
         self.assertIn("Where should the job run?", probe.payload)
-        self.assertIn('href="/device">Run on This Device', probe.payload)
+        self.assertIn('data-run-sample>Run Sample', probe.payload)
+        self.assertIn('href="/device">Check a File', probe.payload)
         self.assertIn('href="/device/dispatch">Send or Receive a Job', probe.payload)
         self.assertIn("Mesh status and diagnostics", probe.payload)
         self.assertIn("Mission Control on your phone", probe.payload)
@@ -5449,6 +5512,21 @@ class SovereignMeshTests(unittest.TestCase):
         self.assertEqual(manifest_probe.payload["short_name"], "OCP")
         self.assertEqual(manifest_probe.payload["start_url"], "/app")
         self.assertEqual(manifest_probe.payload["display"], "standalone")
+
+    def test_local_sample_uses_same_worker_and_known_digest_on_both_pages(self):
+        jobs = server_app.build_app_page(self.make_stack("alpha").mesh)
+        device = server_device_jobs.render_device_jobs_page()
+        self.assertNotIn('type="file"', jobs)
+        self.assertIn('type="file"', device)
+        self.assertIn('data-sample-result hidden', jobs)
+        expected = hashlib.sha256(b"OCP on-device proof").hexdigest()
+        for page in (jobs, device):
+            self.assertIn(server_device_jobs.SHA256_WORKER_SCRIPT, page)
+            self.assertIn('new Blob(["OCP on-device proof"])', page)
+            self.assertIn(f'const expectedSampleHash = "{expected}"', page)
+            self.assertIn("data.fingerprint !== expectedSampleHash", page)
+        self.assertNotIn("fetch(", server_device_jobs.LOCAL_CHECKSUM_SCRIPT)
+        self.assertNotIn("/mesh/", server_device_jobs.LOCAL_CHECKSUM_SCRIPT)
 
     def test_shared_browser_client_supports_operator_token_and_fetch(self):
         script = server_browser_client.build_browser_client_script()
@@ -7338,6 +7416,83 @@ class SovereignMeshTests(unittest.TestCase):
             start_ocp_easy.share_urls_for_host("172.20.10.11", 8431),
             ["http://172.20.10.11:8431/"],
         )
+
+    def test_start_ocp_easy_busy_default_uses_own_loopback_listener(self):
+        opened = []
+        browser_called = threading.Event()
+
+        def record_open(url):
+            opened.append(url)
+            browser_called.set()
+
+        def check_listener(httpd):
+            self.assertTrue(browser_called.wait(timeout=3))
+            self.assertEqual(httpd.server_address[0], "127.0.0.1")
+            self.assertNotEqual(httpd.server_port, busy)
+            self.assertEqual(opened, [f"http://127.0.0.1:{httpd.server_port}/device"])
+            self.assertEqual(httpd.mesh.node_id, "easy-test")
+            self.assertFalse(ocp_startup.port_is_available("127.0.0.1", httpd.server_port))
+
+        with tempfile.TemporaryDirectory() as tmp, socket.socket() as sentinel:
+            sentinel.bind(("127.0.0.1", 0))
+            sentinel.listen()
+            busy = sentinel.getsockname()[1]
+            argv = ["ocp-easy", "--open-path", "/device", "--node-id", "easy-test",
+                    "--db-path", str(Path(tmp) / "ocp.db")]
+            with (
+                mock.patch.object(start_ocp_easy, "DEFAULT_PORT", busy),
+                mock.patch.object(sys, "argv", argv),
+                mock.patch.dict(os.environ, {"OCP_HOST_PRESSURE": "0", "OCP_HOST": ""}, clear=True),
+                mock.patch.dict(server.server_context),
+                mock.patch.object(start_ocp_easy.webbrowser, "open", record_open),
+                mock.patch.object(ThreadingHTTPServer, "serve_forever", check_listener),
+                mock.patch.object(start_ocp_easy, "discover_local_ipv4_addresses", return_value=[]),
+                mock.patch("builtins.print"),
+            ):
+                self.assertEqual(start_ocp_easy.main(), 0)
+                self.assertNotIn("OCP_AUTO_REGISTER_WORKER", os.environ)
+            sentinel.setblocking(False)
+            with self.assertRaises(BlockingIOError):
+                sentinel.accept()
+
+    def test_start_ocp_easy_never_moves_fixed_or_shared_endpoints(self):
+        import errno
+
+        for options, env in [
+            (["--port", "8421"], {}), ([], {"OCP_PORT": "8421"}),
+            (["--host", "0.0.0.0"], {}), ([], {"OCP_HOST": "192.168.1.5"}),
+            (["--base-url", "https://example.invalid"], {}),
+            ([], {"OCP_BASE_URL": "https://example.invalid"}),
+        ]:
+            with (
+                self.subTest(options=options, env=env),
+                mock.patch.dict(os.environ, env, clear=True),
+                mock.patch.object(sys, "argv", ["ocp-easy", *options]),
+                mock.patch.object(server, "build_http_server", side_effect=OSError(errno.EADDRINUSE, "busy")) as bind,
+                mock.patch("builtins.print"),
+            ):
+                self.assertEqual(start_ocp_easy.main(), 2)
+                self.assertEqual(bind.call_count, 1)
+                self.assertEqual(bind.call_args.kwargs["port"], 8421)
+
+    def test_start_ocp_easy_rejects_bad_ports_and_does_not_retry_other_errors(self):
+        import errno
+
+        with mock.patch.object(server, "build_http_server", side_effect=PermissionError(errno.EACCES, "denied")) as bind:
+            for value in ["", "0", "-1", "65536", "bad"]:
+                with (
+                    self.subTest(value=value),
+                    mock.patch.object(sys, "argv", ["ocp-easy"]),
+                    mock.patch.dict(os.environ, {"OCP_PORT": value}, clear=True),
+                    mock.patch.object(sys, "stderr"),
+                    self.assertRaises(SystemExit) as caught,
+                ):
+                    start_ocp_easy.main()
+                self.assertEqual(caught.exception.code, 2)
+            bind.assert_not_called()
+            with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(sys, "argv", ["ocp-easy"]), mock.patch("builtins.print"):
+                self.assertEqual(start_ocp_easy.main(), 2)
+            bind.assert_called_once_with(None, host="127.0.0.1", port=8421)
 
     def test_startup_helpers_resolve_state_paths_and_server_command(self):
         with tempfile.TemporaryDirectory() as tmp:
