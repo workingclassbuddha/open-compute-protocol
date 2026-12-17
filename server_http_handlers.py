@@ -243,7 +243,7 @@ class OCPRouteHandlerMixin:
         if os.environ.get("OCP_PRIVATE_OPERATOR_PROXY") == "1":
             self._send_html(render_browser_dispatch_page())
             return
-        self._handle_classic_app_page()
+        self._send_html(_build_app_page(self._mesh()))
 
     def _handle_classic_app_page(self):
         self._send_html(_build_app_page(self._mesh()))
