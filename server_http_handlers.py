@@ -283,7 +283,13 @@ class OCPRouteHandlerMixin:
         self._send_json(self._offload_router().stop_all(reason=str(data.get("reason") or "operator_emergency_stop")[:80]))
 
     def _handle_browser_dispatch(self, data):
-        self._send_json(dispatch_browser_job(self._mesh(), data))
+        mesh = self._mesh()
+        if data.get("action") == "discover" and not _configured_operator_token():
+            bind_host = getattr(mesh, "network_bind_host", None)
+            if bind_host and not _is_loopback_client(bind_host):
+                self._send_json(_operator_auth_failure("POST", "/device/dispatch", self), 401)
+                return
+        self._send_json(dispatch_browser_job(mesh, data))
 
     def _handle_app_manifest(self):
         self._send_manifest_json(_build_app_manifest(self._mesh()))
