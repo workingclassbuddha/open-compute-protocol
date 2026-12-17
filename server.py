@@ -14,7 +14,7 @@ import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Event, Thread
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
 from mesh import SovereignMesh
@@ -184,13 +184,13 @@ class OCPHandler(OCPRouteHandlerMixin, BaseHTTPRequestHandler):
             self._send_json({"error": str(exc)}, 400)
 
 
-def build_http_server(mesh: SovereignMesh, *, host: str = "127.0.0.1", port: int = 8421) -> ThreadingHTTPServer:
+def build_http_server(mesh: SovereignMesh | None, *, host: str = "127.0.0.1", port: int = 8421) -> ThreadingHTTPServer:
     httpd = ThreadingHTTPServer((host, port), OCPHandler)
     httpd.mesh = mesh
     return httpd
 
 
-def _bootstrap_mesh(args) -> SovereignMesh:
+def _bootstrap_mesh(args, *, register_by_default: bool = False) -> SovereignMesh:
     lattice = OCPStore(db_path=args.db_path)
     registry = OCPRegistry(lattice)
     if args.agent_id:
@@ -242,7 +242,7 @@ def _bootstrap_mesh(args) -> SovereignMesh:
     runs_queue = getattr(args, "run_default_worker", False)
     watch_inbox = getattr(args, "watch_inbox", None)
     mesh.inbox = Inbox(watch_inbox) if watch_inbox else None
-    register_worker = str(os.environ.get("OCP_AUTO_REGISTER_WORKER") or "").strip().lower()
+    register_worker = os.environ.get("OCP_AUTO_REGISTER_WORKER", "1" if register_by_default else "").strip().lower()
     if runs_queue or register_worker in {"1", "true", "yes", "on"}:
         worker_id = (
             os.environ.get("OCP_AUTO_WORKER_ID")
@@ -309,7 +309,13 @@ def _run_default_worker(mesh: SovereignMesh, worker_id: str, stop: Event) -> Non
         stop.wait(2)
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(
+    argv: list[str] | None = None,
+    *,
+    listener: ThreadingHTTPServer | None = None,
+    on_ready: Callable[[], None] | None = None,
+    register_by_default: bool = False,
+) -> int:
     parser = argparse.ArgumentParser(description="Run the standalone Sovereign Mesh OCP server.")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8421)
@@ -334,8 +340,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.watch_inbox and not args.run_default_worker:
         parser.error("--watch-inbox requires --run-default-worker")
 
-    mesh = _bootstrap_mesh(args)
-    httpd = build_http_server(mesh, host=args.host, port=args.port)
+    mesh = _bootstrap_mesh(args, register_by_default=register_by_default)
+    if listener is None:
+        httpd = build_http_server(mesh, host=args.host, port=args.port)
+    else:
+        httpd = listener
+        httpd.mesh = mesh
     stop_worker = Event()
     if os.environ.get("OCP_HOST_PRESSURE", "1") != "0":
         from mesh_helpers.host_pressure import HostPressureMonitor
@@ -356,6 +366,8 @@ def main(argv: list[str] | None = None) -> int:
             daemon=True,
         ).start()
     try:
+        if on_ready is not None:
+            on_ready()
         httpd.serve_forever()
     except KeyboardInterrupt:
         pass

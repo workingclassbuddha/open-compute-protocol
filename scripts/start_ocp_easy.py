@@ -4,17 +4,22 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import os
-import subprocess
 import sys
+import time
 import webbrowser
 from pathlib import Path
+from threading import Thread
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 import ocp_startup
+import server
+
+DEFAULT_PORT = 8421
 
 
 def slugify(value: str) -> str:
@@ -52,7 +57,10 @@ def build_open_url(host: str, port: int, path: str = "/") -> str:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Start OCP and open the unified app automatically.")
     parser.add_argument("--host", default=os.environ.get("OCP_HOST", "127.0.0.1"))
-    parser.add_argument("--port", type=int, default=int(os.environ.get("OCP_PORT", "8421")))
+    parser.add_argument(
+        "--port", type=int, default=os.environ.get("OCP_PORT"),
+        help="Fixed port. By default, use 8421 or a free local port if 8421 is busy.",
+    )
     parser.add_argument("--db-path", default="")
     parser.add_argument("--workspace-root", default="")
     parser.add_argument("--identity-dir", default="")
@@ -65,10 +73,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--open-path", default="/", help="Path to open after the server comes up.")
     parser.add_argument("--open-timeout", type=float, default=20.0, help="Seconds to wait before giving up on auto-open.")
     return parser
-
-
-def wait_for_manifest(host: str, port: int, timeout_seconds: float) -> bool:
-    return ocp_startup.wait_for_manifest(host, port, timeout_seconds)
 
 
 def _profile_from_args(args: argparse.Namespace, repo_root: Path) -> ocp_startup.StartupProfile:
@@ -92,20 +96,32 @@ def server_command(args: argparse.Namespace, repo_root: Path) -> list[str]:
     return ocp_startup.server_command(_profile_from_args(args, repo_root), repo_root)
 
 
-def main() -> int:
-    parser = build_parser()
-    args = parser.parse_args()
-    repo_root = REPO_ROOT
-    command = server_command(args, repo_root)
+def _bind_listener(args: argparse.Namespace):
+    # Bind once and pass this exact socket to OCP. A check-then-launch gap
+    # could otherwise send the browser (and an operator token) to another app.
+    adaptive = args.port is None and args.host == "127.0.0.1" and not args.base_url
+    if args.port is None:
+        args.port = DEFAULT_PORT
+    try:
+        return server.build_http_server(None, host=args.host, port=args.port)
+    except OSError as exc:
+        if not adaptive or exc.errno != errno.EADDRINUSE:
+            raise
+    listener = server.build_http_server(None, host=args.host, port=0)
+    args.port = listener.server_port
+    print(f"Port {DEFAULT_PORT} is busy. Using local port {args.port} for this session.")
+    return listener
+
+
+def _announce(args: argparse.Namespace, profile: ocp_startup.StartupProfile) -> str:
     operator_token = (os.environ.get("OCP_OPERATOR_TOKEN") or os.environ.get("OCP_CONTROL_TOKEN") or "").strip()
     open_url = build_open_url(args.host, args.port, args.open_path)
     if operator_token and args.open_path.strip("/") in {"", "app"}:
         open_url = ocp_startup.operator_app_url(build_open_url(args.host, args.port, "/"), operator_token)
-    profile = _profile_from_args(args, repo_root)
 
     print("Starting The Open Compute Protocol")
     print()
-    print(f"  repo:         {repo_root}")
+    print(f"  repo:         {REPO_ROOT}")
     print(f"  host:         {args.host}")
     print(f"  port:         {args.port}")
     print(f"  node id:      {args.node_id}")
@@ -113,11 +129,6 @@ def main() -> int:
     print(f"  db:           {profile.db_path}")
     print(f"  identity:     {profile.identity_dir}")
     print(f"  workspace:    {profile.workspace_root}")
-    if not ocp_startup.port_is_available(args.host, args.port):
-        print()
-        print(f"Port {args.port} is already in use on {args.host}.")
-        print("Stop the other OCP server or choose a different OCP_PORT.")
-        return 2
     print()
     print("OCP app:")
     print(f"  {open_url}")
@@ -141,25 +152,44 @@ def main() -> int:
         print("To share OCP with your phone or another laptop:")
         print(f"  OCP_HOST=0.0.0.0 python3 {Path(__file__).name}")
 
-    env = os.environ.copy()
     if ocp_startup.auto_worker_enabled(args.device_class, args.form_factor):
-        env.setdefault("OCP_AUTO_REGISTER_WORKER", "1")
-        env.setdefault("OCP_AUTO_WORKER_ID", ocp_startup.default_worker_id(args.node_id))
+        worker_id = os.environ.get("OCP_AUTO_WORKER_ID") or ocp_startup.default_worker_id(args.node_id)
         print()
         print("Execution readiness:")
-        print(f"  default worker: {env['OCP_AUTO_WORKER_ID']}")
-    child = subprocess.Popen(command, cwd=str(repo_root), env=env)
+        print(f"  default worker: {worker_id}")
+    sys.stdout.flush()
+    return open_url
+
+
+def main() -> int:
+    parser = build_parser()
+    args = parser.parse_args()
+    args.host = args.host or "127.0.0.1"  # Never treat a blank setting as a wildcard.
+    if args.port is not None and not 1 <= args.port <= 65535:
+        parser.error("--port or OCP_PORT must be between 1 and 65535")
     try:
-        if not args.no_open_browser and wait_for_manifest(args.host, args.port, args.open_timeout):
-            webbrowser.open(open_url)
-        return child.wait()
-    except KeyboardInterrupt:
-        child.terminate()
-        try:
-            return child.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            child.kill()
-            return child.wait(timeout=5)
+        listener = _bind_listener(args)
+    except OSError as exc:
+        print(f"Cannot listen on {args.host}:{args.port}: {exc}. Choose a different --port or OCP_PORT.",
+              file=sys.stderr)
+        return 2
+
+    with listener:
+        profile = _profile_from_args(args, REPO_ROOT)
+        deadline = time.monotonic() + max(args.open_timeout, 1.0)
+
+        def ready() -> None:
+            open_url = _announce(args, profile)
+            if not args.no_open_browser and time.monotonic() < deadline:
+                # A browser command may itself wait for the first HTTP response.
+                Thread(target=webbrowser.open, args=(open_url,), daemon=True).start()
+
+        return server.main(
+            ocp_startup.server_command(profile, REPO_ROOT)[2:],
+            listener=listener,
+            on_ready=ready,
+            register_by_default=ocp_startup.auto_worker_enabled(args.device_class, args.form_factor),
+        )
 
 
 if __name__ == "__main__":

@@ -60,6 +60,7 @@ py-modules = [
   "runtime",
   "server",
   "server_app",
+  "server_app_adaptive",
   "server_app_history",
   "server_app_status",
   "server_artifacts",

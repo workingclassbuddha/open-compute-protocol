@@ -158,15 +158,20 @@ Some devices are powerful. Some are private. Some are fragile. Some are approval
 ```bash
 git clone https://github.com/workingclassbuddha/open-compute-protocol.git
 cd open-compute-protocol
-python3 -m pip install -e .
 python3 scripts/start_ocp_easy.py
 ```
 
-**First run, on this device:** open `http://127.0.0.1:8421/device` and choose **Run Sample**. Look for **Completed on this device.** and a 64-character SHA-256 checksum. This checks local browser execution, not offloading or worker setup.
+If you installed the current package in a Python environment, run `ocp-easy` instead.
+
+**First run:** choose **Run Sample** on the Jobs screen that opens, or use the OCP app URL printed by the launcher. **Sample verified in this browser** means the built-in sample matched its expected SHA-256 checksum. This runs in the browser, not on a queued worker or a second device.
+
+Choose **Check a File** to calculate your own checksum. The file stays in your browser.
+
+If port 8421 is already in use, the default local launcher opens OCP on a free local port. An explicit `--port` or `OCP_PORT` is never changed.
 
 This walkthrough uses the current source checkout. The older [v0.1.4 desktop alpha](https://github.com/workingclassbuddha/open-compute-protocol/releases/tag/v0.1.4) does not include `/device`.
 
-To explore the Jobs dashboard instead, open `http://127.0.0.1:8421/`. If it is empty, seed demo activity in a second terminal:
+Optional: seed demo activity in a second terminal (use the host and port printed by the launcher):
 
 ```bash
 python3 scripts/seed_control_demo.py --base-url http://127.0.0.1:8421
