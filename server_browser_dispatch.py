@@ -464,124 +464,159 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
         content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src 'self'; manifest-src 'self'; worker-src 'self' blob:; child-src blob:; connect-src 'self' https://huggingface.co https://*.huggingface.co https://*.hf.co https://raw.githubusercontent.com; form-action 'none'; base-uri 'none'">
   <title>{{DOCUMENT_TITLE}}</title>{{RECEIVER_APP_METADATA}}
   <style>
-
-    :root{--ink:#eaf0fc;--muted:#aebed8;--line:#334b70;--cyan:#a9edff;--mint:#89eac2;background:#111d34;color:var(--ink);font:100%/1.5 system-ui,sans-serif}
+    :root {
+      color-scheme:dark; --field:#101316; --panel:#191e22; --ink:#f3f2ed; --muted:#adb7bc;
+      --line:#37424a; --border:#59656b; --mint:#b1ecc6; --cyan:#c1d8f1; --waiting:#e3be8a;
+      --mono:ui-monospace,"SFMono-Regular",Consolas,monospace;
+      background:var(--field); color:var(--ink); font:100%/1.5 system-ui,sans-serif;
+    }
     *{box-sizing:border-box}
-    body{margin:0;background:linear-gradient(160deg,#172742 0,#101a2d 63%);min-height:100dvh}
-    main{max-width:58rem;margin:auto;padding:clamp(1.15rem,4.5vw,3.25rem) clamp(1rem,5vw,4rem) max(2rem,env(safe-area-inset-bottom))}
+    body{margin:0;min-height:100dvh;background:radial-gradient(ellipse at 82% 0%,#2b3841 0,transparent 34rem),var(--field)}
+    main{max-width:70rem;margin:auto;padding:clamp(.9rem,3vw,2.45rem) clamp(1rem,4.5vw,3.2rem) max(2rem,env(safe-area-inset-bottom))}
     [hidden]{display:none!important}
-    a{color:var(--cyan)}
-    .mast{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:0 0 1.15rem;border-bottom:1px solid var(--line)}
-    .wordmark{display:flex;align-items:center;gap:.68rem;font-size:1.1rem;font-weight:760;letter-spacing:-.025em}
-    .wordmark b{display:grid;place-items:center;width:2rem;height:2rem;border:1px solid #587296;border-radius:50%;color:var(--mint);font-size:1.15rem}
-    .mast small,.caption,.hint,.connection footer,summary{color:var(--muted)}
-    nav{display:flex;gap:1rem;flex-wrap:wrap;align-items:center}nav a{font-size:.88rem;text-decoration:none;padding:.5rem 0}
-    h1,h2,p{margin:0}h1{font-family:ui-serif,Georgia,serif;font-size:clamp(2.1rem,6vw,4rem);font-weight:500;line-height:1.02;letter-spacing:-.045em}
-    h2{font-size:1rem}
-    p{color:var(--muted)}
-    .intro{padding:clamp(1.6rem,5vw,3rem) 0 1.15rem}
-    .intro p{margin:.7rem 0 0}
-    .connection{padding:clamp(1.1rem,4vw,2.15rem);border:1px solid #425983;border-radius:26px 26px 14px 14px;background:#1b2c49}
-    .signal{width:100%;max-width:440px;display:block;margin:0 auto 1.2rem;color:#9cb2d5}
-    .signal .wire{stroke:#8aa1c1;stroke-dasharray:3 7}
-    .signal .flare{fill:#a2b7d5}
+    a{color:var(--cyan);text-underline-offset:.2em}
+    .mast,.wordmark{display:flex;align-items:center}
+    .mast{justify-content:space-between;gap:.75rem;min-height:3.5rem;border-bottom:1px solid var(--line)}
+    .wordmark{gap:.63rem;font-size:1rem;font-weight:740;white-space:nowrap}
+    .wordmark svg{width:2rem;height:2rem;padding:.26rem;border:1px solid var(--border);border-radius:.5rem;background:#20292f;color:#cad9e0}
+    .wordmark small{font-weight:490;font-size:.86rem;color:var(--muted)}
+    .mast nav{display:flex;align-items:center}
+    .mast nav a{display:grid;align-items:center;min-height:44px;padding:0 .15rem;font-size:.89rem}
+    .eyebrow{font:600 .73rem/1.4 var(--mono);letter-spacing:.105em;text-transform:uppercase}
+    h1,h2,p{margin:0}
+    h1{font-size:clamp(2.12rem,5.6vw,4.13rem);font-weight:640;line-height:1.05;letter-spacing:-.059em}
+    h2{font-size:1rem;font-weight:670}
+    p,.caption,.hint,.connection footer,summary{color:var(--muted)}
+    .intro{padding:clamp(1.5rem,4vw,3rem) 0 clamp(1rem,2.4vw,1.65rem)}
+    .intro p{margin-top:.56rem;max-width:52ch}
+    .intro .eyebrow{margin:0 0 .45rem;color:var(--cyan)}
+    .connection{display:grid;grid-template-columns:minmax(0,1fr);gap:clamp(1rem,3vw,2.4rem);padding:clamp(1.2rem,3vw,2rem);border:1px solid var(--border);border-radius:1rem;background:var(--panel);box-shadow:0 12px 32px #0004}
+    .connection[data-state="ready"]{border-color:#527961}
+    .connection-copy{min-width:0;align-self:center}
+    .connection-copy .eyebrow{margin-bottom:.6rem}
+    .indicator{display:flex;align-items:baseline;gap:.65rem;color:var(--ink);font-size:clamp(1.5rem,3.4vw,2.58rem);font-weight:680;line-height:1.1;letter-spacing:-.05em;overflow-wrap:anywhere}
+    .indicator::before{content:"";flex:0 0 .59rem;height:.59rem;align-self:flex-start;margin-top:.49em;border-radius:50%;background:var(--waiting)}
+    .connection[data-state="ready"] .indicator::before{background:var(--mint);box-shadow:0 0 0 4px #b1ecc620}
+    .hint,.caption,.receiver-hint{margin-top:.65rem;max-width:43ch}
+    .test-row{display:flex;flex-wrap:wrap;align-items:center;gap:.65rem 1rem;margin-top:1rem}
+    .test-row p{max-width:44ch}
+    .test-row p:empty{display:none}
+    .device-map{display:grid;align-content:center;align-self:center;min-width:0;padding:.65rem clamp(.65rem,2vw,1.25rem);border:1px solid var(--line);border-radius:.75rem;background:radial-gradient(circle,#50616c77 1px,transparent 1.5px) 0 0 / 15px 15px,#141a1e;color:#b7c4cc}
+    .signal{display:block;height:auto;width:100%;max-width:25rem;margin-inline:auto}
+    .signal .wire{stroke:#90a2ae;stroke-dasharray:2 10}
+    .signal .flare{fill:#9badb8}
     .connection[data-state="ready"] .wire{stroke:var(--mint);stroke-dasharray:none}
     .connection[data-state="ready"] .flare{fill:var(--mint)}
     .connection[data-state="ready"] .node{stroke:var(--mint)}
-    .indicator{display:flex;align-items:center;gap:.6rem;color:var(--ink);font-size:clamp(1.3rem,3.8vw,1.8rem);font-weight:680;line-height:1.2}
-    .indicator:before{content:"";flex:0 0 .63rem;height:.63rem;border-radius:50%;background:#e7be85}
-    .connection[data-state="ready"] .indicator:before{background:var(--mint);box-shadow:0 0 0 4px #89eac224}
-    .caption,.hint{margin:.5rem 0 0;max-width:54ch}
-    .test-row{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem 1rem;margin-top:.85rem}
-    .test-row p{max-width:52ch}
-    .last-receipt{padding-top:.95rem;margin-top:1rem;border-top:1px solid var(--line);font-size:.88rem}
-    details.tools{border-top:1px solid var(--line);margin-top:1.35rem;padding:.85rem 0}
-    summary{min-height:44px;cursor:pointer;padding:.55rem 0;font-weight:610}
+    .device-labels{display:grid;grid-template-columns:1fr 1fr;width:100%;max-width:25rem;margin:.25rem auto 0;text-align:center;font:600 .73rem/1.4 var(--mono);letter-spacing:.08em}
+    .last-receipt{grid-column:1/-1;border-top:1px solid var(--line);padding-top:.85rem;font-size:.87rem;overflow-wrap:anywhere}
+    .statusline{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem;padding:.7rem 0}
+    #desk-mode{padding:.35rem .65rem;border:1px solid var(--line);border-radius:999px;background:var(--panel)}
+    .statusline button,.adaptive button.danger{border-color:#93636a;color:#ffdee1;background:#3b2327}
+    .quicktools{display:grid;grid-template-columns:1fr 1fr;gap:.9rem}
+    .quicktools>section{min-width:0;padding:1.05rem clamp(1rem,2.5vw,1.5rem);background:var(--panel);border:1px solid var(--line);border-radius:.75rem}
+    .quicktools h2{margin-bottom:.3rem}
+    .quicktools button{margin-top:.65rem}
+    .quicktools details{margin-top:.25rem}
+    details.tools{border-top:1px solid var(--line);padding:.18rem 0}
+    #job-tools{margin-top:1.15rem}
+    summary{min-height:44px;cursor:pointer;padding:.7rem 0;font-weight:630}
+    summary:hover{color:var(--ink)}
     .tools section{padding:1rem 0;border-top:1px solid var(--line)}
     .tools p{margin:.35rem 0}
-    .quicktools{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line);border:1px solid var(--line);border-radius:15px;padding:0;overflow:hidden;margin-top:1rem}
-    .quicktools>section{min-width:0;padding:1rem 1.15rem;background:#172742}
-    .quicktools h2{margin-bottom:.35rem}.quicktools button{margin-top:.65rem}
-    .quicktools details{margin-top:.24rem}
-    .quiet{font-size:.85rem;color:var(--muted)}
-    .statusline{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;padding:.7rem 0}
-    .statusline button{min-height:42px;padding:.45rem .7rem;border:1px solid #985b63;color:#ffdae1;background:#4c2631}
-    .activity-list{list-style:none;padding:0;margin:.3rem 0}
-    .activity-list li{display:flex;justify-content:space-between;gap:.75rem;padding:.55rem 0;border-bottom:1px solid var(--line)}
-    .activity-list li time{font-size:.8rem;color:var(--muted)}
-    .activity-list li strong{font-size:.88rem}
-    .activity-list li span{min-width:0}.activity-list .success{color:var(--mint)}
-    .adaptive button{background:#243a5c;color:var(--ink)}
-    .adaptive button.danger{background:#4c2631;color:#ffdae1}
+    .activity-list{list-style:none;margin:.35rem 0 0;padding:0}
+    .activity-list li{display:flex;justify-content:space-between;gap:.75rem;padding:.53rem 0;border-bottom:1px solid var(--line)}
+    .activity-list li:last-child{border-bottom:0}
+    .activity-list time{font-size:.77rem;color:var(--muted)}
+    .activity-list strong,.quiet{font-size:.86rem}
+    .activity-list span{min-width:0}
+    .activity-list .success{color:var(--mint)}
+    .quiet{color:var(--muted)}
+    label{display:block;margin:.65rem 0 .25rem;font-weight:600}
+    button,input,textarea,select{max-width:100%;font:inherit;border-radius:.55rem}
+    button{min-height:44px;padding:.63rem .9rem;border:1px solid transparent;font-weight:670;cursor:pointer}
+    button.primary{background:#e2edf3;color:#172428}
+    .connection[data-state="ready"] button.primary{background:var(--mint);color:#14261a}
+    button.primary:hover:not(:disabled){filter:brightness(1.08)}
+    button.subtle,.adaptive button{background:#283239;color:var(--ink);border-color:var(--border)}
+    button.subtle:hover:not(:disabled){background:#34414a}
+    button:disabled{opacity:.56;cursor:default}
+    :focus-visible{outline:3px solid #d1e9ff;outline-offset:3px}
+    input,textarea,select{width:100%;padding:.63rem .72rem;background:#13181c;color:var(--ink);border:1px solid var(--border)}
+    output{display:block;white-space:pre-wrap;overflow-wrap:anywhere}
     output:not(:empty){margin:.45rem 0}
-    @media(max-width:600px){.quicktools{grid-template-columns:1fr}}
-    label{display:block;margin:.65rem 0 .25rem;font-weight:590}
-    button,input,textarea,select{font:inherit;border-radius:10px}
-    button{min-height:44px;padding:.58rem .9rem;border:1px solid transparent;font-weight:660;cursor:pointer}
-    button.primary{background:var(--mint);color:#0b2933}
-    button.subtle{background:#243a5c;color:var(--ink);border-color:#4a648a}
-    button:disabled{opacity:.55;cursor:default}
-    :focus-visible{outline:2px solid var(--cyan);outline-offset:4px}
-    input,textarea,select{background:#14223b;color:var(--ink);border:1px solid #557197;padding:.55rem .65rem;display:block;width:100%}
-    textarea{margin-bottom:.6rem}
-    output{display:block;font-family:ui-monospace,monospace;overflow-wrap:anywhere}
     .receiver-brand,.receiver-hint,.receiver-only{display:none}
     .receiver-app .desktop-only,.receiver-app #link-box,.receiver-app #device-summary,.receiver-app #ai-status{display:none}
-    .receiver-app .receiver-brand,.receiver-app .receiver-hint,.receiver-app .receiver-only{display:block}
-    .receiver-app main{max-width:41rem}
-    .receiver-app #start.receiving{display:none}
-    .receiver-app #stop:disabled{display:none}
-    .receiver-app .test-row{padding-top:.1rem}
-    .receiver-app .intro p{max-width:46ch}
-    .receiver-app .receiver-hint{color:var(--muted)}
-    @media(min-width:680px) {
-      #sender-card .signal{float:right;width:46%;max-width:22rem;margin:.1rem -.4rem .3rem 1rem}
-      #sender-card{min-height:162px;display:flow-root}
-      #sender-card .last-receipt{clear:both}
-    }
-    @media(max-width:410px){.mast small{display:none}.connection{border-radius:22px}.test-row button.primary{width:100%}}
+    .receiver-app .receiver-brand,.receiver-app .receiver-hint{display:block}
+    .receiver-app .receiver-only{display:grid}
+    .receiver-app main{max-width:56rem}
+    .receiver-app #start.receiving,.receiver-app #stop:disabled{display:none}
+    .receiver-app .receiver-hint{max-width:37ch}
+    @media(min-width:680px){.connection{grid-template-columns:minmax(0,1fr) minmax(15rem,41%)}}
+    @media(max-width:679px){.device-map{padding-block:.45rem}.signal{max-height:5.75rem}.quicktools{grid-template-columns:minmax(0,1fr)}}
+    @media(max-width:400px){.wordmark small{display:none}.test-row button{width:100%}}
+    @media(forced-colors:active){.indicator::before{border:1px solid CanvasText}button{border-color:ButtonText}}
   </style>
 </head>
 <body{{BODY_MODE}}>
 <main>
-  <header class="mast"><span class="wordmark"><b aria-hidden="true">∿</b> OCP</span><small>Private workspace</small>
+  <header class="mast">
+    <span class="wordmark">
+      <svg aria-hidden="true" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+        <rect x="7" y="7" width="14" height="14" rx="3"/>
+        <path d="M10 4v3m8-3v3m-8 14v3m8-3v3M4 10h3m-3 8h3m14-8h3m-3 8h3m-12-4h4m-2-2v4"/>
+      </svg>
+      OCP <small>Open Compute Protocol</small>
+    </span>
     <nav class="desktop-only" aria-label="Job navigation"><a href="/device/receiver">Receiver</a></nav>
   </header>
-  <div class="intro receiver-brand"><h1>OCP Receiver</h1><p>This iPad receives work from your Mac when the app is open.</p></div>
-  <div class="intro desktop-only"><h1>Open Compute</h1><p>Check a file on this Mac, or send work to your iPad.</p></div>
+  <div class="intro receiver-brand"><p class="eyebrow">Private workspace</p><h1>OCP Receiver</h1><p>This iPad receives work from your Mac when the app is open.</p></div>
+  <div class="intro desktop-only"><p class="eyebrow">Private workspace</p><h1>Compute Desk</h1><p>Check a file on this Mac, or send work to your iPad.</p></div>
   <section id="receiver-card" class="connection receiver-only" aria-label="Receiver connection">
-    <svg class="signal" aria-hidden="true" viewBox="0 0 408 125" fill="none">
+    <div class="connection-copy">
+      <p class="eyebrow">Device link</p>
+      <p class="indicator" role="status" id="receiver-status">Not receiving yet.</p>
+      <p class="receiver-hint">Keep this app on screen to receive jobs. It reconnects when you open it again.</p>
+      <div class="test-row">
+        <button type="button" class="primary" id="start">Enable this iPad</button>
+        <button type="button" class="subtle" id="stop" disabled>Pause receiving</button>
+      </div>
+      <details id="link-box" hidden><summary>Receiver link</summary>
+        <label for="receiver-link">Receiver link</label><input id="receiver-link" readonly>
+        <button type="button" class="subtle" id="copy">Copy Link</button><button type="button" class="subtle" id="share" hidden>Share Link</button>
+      </details>
+      <p id="ai-status" hidden></p><output id="device-summary" aria-label="What this device offers OCP"></output>
+    </div>
+    <div class="device-map" aria-hidden="true">
+      <svg class="signal" aria-hidden="true" viewBox="0 0 408 125" fill="none">
         <path d="M17 25h122v76H17zM8 105h140M39 44h77M39 55h53" class="node" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
         <rect x="275" y="11" width="89" height="103" rx="10" class="node" stroke="currentColor" stroke-width="2"/>
         <path d="M289 27h61v68h-61zm24 77h13" class="node" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
         <path d="M154 63h108" class="wire" stroke-width="2" stroke-linecap="round"/>
         <circle cx="207" cy="63" r="5" class="flare"/>
       </svg>
-    <p class="indicator" role="status" id="receiver-status">Not receiving yet.</p>
-    <p class="receiver-hint">Keep this app on screen to receive jobs. It reconnects when you open it again.</p>
-    <div class="test-row">
-      <button type="button" class="primary" id="start">Enable this iPad</button>
-      <button type="button" class="subtle" id="stop" disabled>Pause receiving</button>
+      <div class="device-labels"><span>MAC</span><span>iPAD</span></div>
     </div>
-    <details id="link-box" hidden><summary>Receiver link</summary>
-      <label for="receiver-link">Receiver link</label><input id="receiver-link" readonly>
-      <button type="button" class="subtle" id="copy">Copy Link</button><button type="button" class="subtle" id="share" hidden>Share Link</button>
-    </details>
-    <p id="ai-status" hidden></p><output id="device-summary" aria-label="What this device offers OCP"></output>
   </section>
   <section id="sender-card" class="connection desktop-only" aria-label="iPad connection">
-    <svg class="signal" aria-hidden="true" viewBox="0 0 408 125" fill="none">
+    <div class="connection-copy">
+      <p class="eyebrow">Device link</p>
+      <p id="ready-status" class="indicator" role="status">Looking for your iPad…</p>
+      <p id="ready-hint" class="hint">Open OCP Receiver and leave it visible.</p>
+      <div class="test-row">
+        <button type="button" class="primary" id="test-ipad" hidden>Test iPad connection</button>
+        <p role="status" id="send-status"></p>
+      </div>
+    </div>
+    <div class="device-map" aria-hidden="true">
+      <svg class="signal" aria-hidden="true" viewBox="0 0 408 125" fill="none">
         <path d="M17 25h122v76H17zM8 105h140M39 44h77M39 55h53" class="node" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
         <rect x="275" y="11" width="89" height="103" rx="10" class="node" stroke="currentColor" stroke-width="2"/>
         <path d="M289 27h61v68h-61zm24 77h13" class="node" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
         <path d="M154 63h108" class="wire" stroke-width="2" stroke-linecap="round"/>
         <circle cx="207" cy="63" r="5" class="flare"/>
       </svg>
-    <p id="ready-status" class="indicator" role="status">Looking for your iPad…</p>
-    <p id="ready-hint" class="hint">Open OCP Receiver and leave it visible.</p>
-    <div class="test-row">
-      <button type="button" class="primary" id="test-ipad" hidden>Test iPad connection</button>
-      <p role="status" id="send-status"></p>
+      <div class="device-labels"><span>MAC</span><span>iPAD</span></div>
     </div>
     <footer id="last-receipt" class="last-receipt" hidden></footer>
   </section>
