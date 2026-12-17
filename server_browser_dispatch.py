@@ -435,92 +435,131 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
         content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src 'self'; manifest-src 'self'; worker-src 'self' blob:; child-src blob:; connect-src 'self' https://huggingface.co https://*.huggingface.co https://*.hf.co https://raw.githubusercontent.com; form-action 'none'; base-uri 'none'">
   <title>{{DOCUMENT_TITLE}}</title>{{RECEIVER_APP_METADATA}}
   <style>
-    :root { color-scheme: dark; font: 100%/1.5 system-ui, sans-serif; color: #ecf4f6; background: #071217; }
-    main { max-width: 42rem; margin: 0 auto; padding: clamp(1rem, 5vw, 3rem); }
-    a { color: #a9e4fb; }
-    nav { display: flex; flex-wrap: wrap; gap: .75rem; }
-    nav a { display: inline-flex; align-items: center; min-height: 44px; }
-    h1, h2 { line-height: 1.15; }
-    p { color: #bbced3; }
-    section { padding: 1rem 1.2rem; margin: 1rem 0; border: 1px solid #345058; border-radius: 1rem; background: #0d191e; }
-    label { display: block; margin: .65rem 0 .2rem; font-weight: 600; }
-    input, textarea { box-sizing: border-box; display: block; width: 100%; padding: .5rem; font: inherit; }
-    button { min-height: 44px; margin: .55rem .3rem 0 0; padding: .45rem .7rem; font: inherit; font-weight: 650;
-             background: #68f2a7; color: #071217; border: none; border-radius: .5rem; cursor: pointer; }
-    button:disabled { opacity: .5; cursor: default; }
-    output { display: block; font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
-    [role=status] { margin-bottom: 0; }
-    .receiver-brand, .receiver-hint { display: none; }
-    .receiver-app main { max-width: 29rem; padding: clamp(1rem, 5vw, 2.5rem); }
-    .receiver-app .desktop-only, .receiver-app #link-box, .receiver-app #device-summary { display: none; }
-    .receiver-app .receiver-brand, .receiver-app .receiver-hint { display: block; }
-    .receiver-app .receiver-brand { margin: 1.5rem 0 1rem; }
-    .receiver-symbol { display: block; width: 56px; height: 56px; border-radius: 15px; }
-    .receiver-app section { padding: 1.25rem; }
-    .receiver-app #receiver-status { font-size: 1.15rem; font-weight: 650; color: #ecf4f6; }
-    .receiver-app #start, .receiver-app #stop { min-height: 48px; }
-    .receiver-app #stop:disabled, .receiver-app #start.receiving { display: none; }
-    .receiver-hint { font-size: .92rem; }
-    .receiver-app #stop { color: #ecf4f6; background: #253941; }
+
+    :root{--ink:#eaf0fc;--muted:#aebed8;--line:#334b70;--cyan:#a9edff;--mint:#89eac2;background:#111d34;color:var(--ink);font:100%/1.5 system-ui,sans-serif}
+    *{box-sizing:border-box}
+    body{margin:0;background:linear-gradient(160deg,#172742 0,#101a2d 63%);min-height:100dvh}
+    main{max-width:58rem;margin:auto;padding:clamp(1.15rem,4.5vw,3.25rem) clamp(1rem,5vw,4rem) max(2rem,env(safe-area-inset-bottom))}
+    [hidden]{display:none!important}
+    a{color:var(--cyan)}
+    .mast{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:0 0 1.15rem;border-bottom:1px solid var(--line)}
+    .wordmark{display:flex;align-items:center;gap:.68rem;font-size:1.1rem;font-weight:760;letter-spacing:-.025em}
+    .wordmark b{display:grid;place-items:center;width:2rem;height:2rem;border:1px solid #587296;border-radius:50%;color:var(--mint);font-size:1.15rem}
+    .mast small,.caption,.hint,.connection footer,summary{color:var(--muted)}
+    nav{display:flex;gap:1rem;flex-wrap:wrap;align-items:center}nav a{font-size:.88rem;text-decoration:none;padding:.5rem 0}
+    h1,h2,p{margin:0}h1{font-family:ui-serif,Georgia,serif;font-size:clamp(2.1rem,6vw,4rem);font-weight:500;line-height:1.02;letter-spacing:-.045em}
+    h2{font-size:1rem}
+    p{color:var(--muted)}
+    .intro{padding:clamp(1.6rem,5vw,3rem) 0 1.15rem}
+    .intro p{margin:.7rem 0 0}
+    .connection{padding:clamp(1.1rem,4vw,2.15rem);border:1px solid #425983;border-radius:26px 26px 14px 14px;background:#1b2c49}
+    .signal{width:100%;max-width:440px;display:block;margin:0 auto 1.2rem;color:#9cb2d5}
+    .signal .wire{stroke:#8aa1c1;stroke-dasharray:3 7}
+    .signal .flare{fill:#a2b7d5}
+    .connection[data-state="ready"] .wire{stroke:var(--mint);stroke-dasharray:none}
+    .connection[data-state="ready"] .flare{fill:var(--mint)}
+    .connection[data-state="ready"] .node{stroke:var(--mint)}
+    .indicator{display:flex;align-items:center;gap:.6rem;color:var(--ink);font-size:clamp(1.3rem,3.8vw,1.8rem);font-weight:680;line-height:1.2}
+    .indicator:before{content:"";flex:0 0 .63rem;height:.63rem;border-radius:50%;background:#e7be85}
+    .connection[data-state="ready"] .indicator:before{background:var(--mint);box-shadow:0 0 0 4px #89eac224}
+    .caption,.hint{margin:.5rem 0 0;max-width:54ch}
+    .test-row{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem 1rem;margin-top:.85rem}
+    .test-row p{max-width:52ch}
+    .last-receipt{padding-top:.95rem;margin-top:1rem;border-top:1px solid var(--line);font-size:.88rem}
+    details.tools{border-top:1px solid var(--line);margin-top:1.35rem;padding:.85rem 0}
+    summary{min-height:44px;cursor:pointer;padding:.55rem 0;font-weight:610}
+    .tools section{padding:1rem 0;border-top:1px solid var(--line)}
+    .tools p{margin:.35rem 0}
+    label{display:block;margin:.65rem 0 .25rem;font-weight:590}
+    button,input,textarea,select{font:inherit;border-radius:10px}
+    button{min-height:44px;padding:.58rem .9rem;border:1px solid transparent;font-weight:660;cursor:pointer}
+    button.primary{background:var(--mint);color:#0b2933}
+    button.subtle{background:#243a5c;color:var(--ink);border-color:#4a648a}
+    button:disabled{opacity:.55;cursor:default}
+    :focus-visible{outline:2px solid var(--cyan);outline-offset:4px}
+    input,textarea,select{background:#14223b;color:var(--ink);border:1px solid #557197;padding:.55rem .65rem;display:block;width:100%}
+    textarea{margin-bottom:.6rem}
+    output{display:block;font-family:ui-monospace,monospace;overflow-wrap:anywhere}
+    .receiver-brand,.receiver-hint,.receiver-only{display:none}
+    .receiver-app .desktop-only,.receiver-app #link-box,.receiver-app #device-summary,.receiver-app #ai-status{display:none}
+    .receiver-app .receiver-brand,.receiver-app .receiver-hint,.receiver-app .receiver-only{display:block}
+    .receiver-app main{max-width:41rem}
+    .receiver-app #start.receiving{display:none}
+    .receiver-app #stop:disabled{display:none}
+    .receiver-app .test-row{padding-top:.1rem}
+    .receiver-app .intro p{max-width:46ch}
+    .receiver-app .receiver-hint{color:var(--muted)}
+    @media(min-width:680px) {
+      #sender-card .signal{float:right;width:46%;max-width:22rem;margin:.1rem -.4rem .3rem 1rem}
+      #sender-card{min-height:162px;display:flow-root}
+      #sender-card .last-receipt{clear:both}
+    }
+    @media(max-width:410px){.mast small{display:none}.connection{border-radius:22px}.test-row button.primary{width:100%}}
   </style>
 </head>
 <body{{BODY_MODE}}>
 <main>
-  <header class="receiver-brand">
-    <img class="receiver-symbol" src="/device/receiver-icon.png" width="56" height="56" alt="">
-    <h1>OCP Receiver</h1>
-    <p>Receive jobs from your Mac over your private connection.</p>
+  <header class="mast"><span class="wordmark"><b aria-hidden="true">∿</b> OCP</span><small>Private workspace</small>
+    <nav class="desktop-only" aria-label="Job navigation"><a href="/app">Dashboard</a></nav>
   </header>
-  <nav class="desktop-only" aria-label="Job navigation">
-    <a href="/app">← Jobs</a>
-    <a href="/device">Run on This Device</a>
-  </nav>
-  <h1 class="desktop-only">Send a Job to Another Device</h1>
-  <p class="desktop-only">Send text for another browser to checksum. OCP carries the text and result between the two devices.</p>
-  <section aria-labelledby="receiver-title">
-    <h2 id="receiver-title">Receive on this device</h2>
-    <p class="desktop-only">Enable this browser once. OCP remembers it and resumes receiving when you reopen this visible page.</p>
-    <p class="receiver-hint">Keep this app on screen while waiting for or running jobs. If it closes, open it again to reconnect.</p>
-    <button type="button" id="start">Start Receiving</button>
-    <button type="button" id="stop" disabled>Stop Receiving</button>
-    <details id="link-box" hidden>
-      <summary>Show receiver link (optional)</summary>
-      <label for="receiver-link">Receiver link</label>
-      <input id="receiver-link" readonly>
-      <button type="button" id="copy">Copy Link</button>
-      <button type="button" id="share" hidden>Share Link</button>
+  <div class="intro receiver-brand"><h1>OCP Receiver</h1><p>This iPad receives work from your Mac when the app is open.</p></div>
+  <div class="intro desktop-only"><h1>Mac to iPad.</h1><p>Open OCP Receiver on your iPad. Work only moves when you send it.</p></div>
+  <section id="receiver-card" class="connection receiver-only" aria-label="Receiver connection">
+    <svg class="signal" aria-hidden="true" viewBox="0 0 408 125" fill="none">
+        <path d="M17 25h122v76H17zM8 105h140M39 44h77M39 55h53" class="node" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="275" y="11" width="89" height="103" rx="10" class="node" stroke="currentColor" stroke-width="2"/>
+        <path d="M289 27h61v68h-61zm24 77h13" class="node" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M154 63h108" class="wire" stroke-width="2" stroke-linecap="round"/>
+        <circle cx="207" cy="63" r="5" class="flare"/>
+      </svg>
+    <p class="indicator" role="status" id="receiver-status">Not receiving yet.</p>
+    <p class="receiver-hint">Keep this app on screen to receive jobs. It reconnects when you open it again.</p>
+    <div class="test-row">
+      <button type="button" class="primary" id="start">Enable this iPad</button>
+      <button type="button" class="subtle" id="stop" disabled>Pause receiving</button>
+    </div>
+    <details id="link-box" hidden><summary>Receiver link</summary>
+      <label for="receiver-link">Receiver link</label><input id="receiver-link" readonly>
+      <button type="button" class="subtle" id="copy">Copy Link</button><button type="button" class="subtle" id="share" hidden>Share Link</button>
     </details>
-    <p role="status" id="receiver-status"></p>
-    <p id="ai-status" hidden></p>
-    <output id="device-summary" aria-label="What this device offers OCP"></output>
+    <p id="ai-status" hidden></p><output id="device-summary" aria-label="What this device offers OCP"></output>
   </section>
-  <section class="desktop-only" aria-labelledby="sender-title">
-    <h2 id="sender-title">Send to a receiver</h2>
-    <button type="button" id="test-ipad" hidden>Test iPad connection</button>
-    <label for="ready-receivers">Ready devices</label>
-    <select id="ready-receivers" aria-describedby="ready-status">
-      <option value="">Choose a device</option>
-    </select>
-    <p id="ready-status" role="status">Looking for ready devices…</p>
-    <details id="manual-target">
-      <summary>Use a receiver link instead</summary>
-      <label for="target">Receiver link or ID</label>
-      <input id="target" autocapitalize="off" spellcheck="false">
-    </details>
-    <label for="text">Text to checksum</label>
-    <textarea id="text" maxlength="16384" rows="3">OCP cross-device proof</textarea>
-    <button type="button" id="send">Send Checksum Job</button>
-    <p role="status" id="send-status"></p>
-    <output id="fingerprint" aria-label="SHA-256 fingerprint"></output>
-    <button type="button" id="copy-result" hidden>Copy Checksum</button>
+  <section id="sender-card" class="connection desktop-only" aria-label="iPad connection">
+    <svg class="signal" aria-hidden="true" viewBox="0 0 408 125" fill="none">
+        <path d="M17 25h122v76H17zM8 105h140M39 44h77M39 55h53" class="node" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="275" y="11" width="89" height="103" rx="10" class="node" stroke="currentColor" stroke-width="2"/>
+        <path d="M289 27h61v68h-61zm24 77h13" class="node" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M154 63h108" class="wire" stroke-width="2" stroke-linecap="round"/>
+        <circle cx="207" cy="63" r="5" class="flare"/>
+      </svg>
+    <p id="ready-status" class="indicator" role="status">Looking for your iPad…</p>
+    <p id="ready-hint" class="hint">Open OCP Receiver and leave it visible.</p>
+    <div class="test-row">
+      <button type="button" class="primary" id="test-ipad" hidden>Test iPad connection</button>
+      <p role="status" id="send-status"></p>
+    </div>
+    <footer id="last-receipt" class="last-receipt" hidden></footer>
   </section>
-  <section class="desktop-only" aria-labelledby="vector-title">
-    <h2 id="vector-title">Automatic AI task</h2>
-    <p>Rank three sample embeddings by similarity. OCP chooses a compatible visible browser or a host worker.</p>
-    <button type="button" id="rank">Run AI Ranking Sample</button>
-    <p role="status" id="rank-status"></p>
-    <output id="ranking" aria-label="Ranking result"></output>
-  </section>
+  <details class="tools desktop-only" id="job-tools">
+    <summary>More compute tools</summary>
+    <section aria-labelledby="sender-title"><h2 id="sender-title">Send text for a checksum</h2>
+      <label for="ready-receivers">Ready devices</label>
+      <select id="ready-receivers" aria-describedby="ready-status"><option value="">Choose a device</option></select>
+      <details id="manual-target"><summary>Use a receiver link instead</summary>
+        <label for="target">Receiver link or ID</label><input id="target" autocapitalize="off" spellcheck="false">
+      </details>
+      <label for="text">Text to checksum</label><textarea id="text" maxlength="16384" rows="3">OCP cross-device proof</textarea>
+      <button type="button" class="subtle" id="send">Send Checksum Job</button>
+      <output id="fingerprint" aria-label="SHA-256 fingerprint"></output>
+      <button type="button" class="subtle" id="copy-result" hidden>Copy Checksum</button>
+    </section>
+    <section aria-labelledby="vector-title"><h2 id="vector-title">AI ranking sample</h2>
+      <p>Rank three sample vectors on a compatible device.</p>
+      <button type="button" class="subtle" id="rank">Run AI Ranking Sample</button>
+      <p role="status" id="rank-status"></p><output id="ranking" aria-label="Ranking result"></output>
+    </section>
+    <p><a href="/device">Run on this Mac</a> · <a href="/device/receiver">Open OCP Receiver</a></p>
+  </details>
 </main>
 <script>
 {{BROWSER_CLIENT}}
@@ -550,7 +589,10 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
   const copyResult = lookup("copy-result");
   share.hidden = typeof navigator.share !== "function";
   target.value = new URLSearchParams(location.search).get("worker") || "";
-  if (target.value) manualTarget.open = true;
+  if (target.value) {
+    manualTarget.open = true;
+    lookup("job-tools").open = true;
+  }
   picker.onchange = () => {
     if (picker.value) {
       target.value = "";
@@ -565,8 +607,23 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
   const pause = (ms = 2000) => new Promise((resolve) => setTimeout(resolve, ms));
   let receiver;
   let discoveryPending = false;
-  function showReadyStatus(message) {
+  const lastReceiptKey = "ocp_last_verified_at_v1";
+  function showReceipt(ts) {
+    if (!Number.isFinite(ts) || ts <= 0 || ts > Date.now() + 60000) return;
+    const receipt = lookup("last-receipt");
+    receipt.textContent = "Last verified on this Mac: " + new Intl.DateTimeFormat(undefined,
+      { dateStyle: "medium", timeStyle: "short" }).format(ts);
+    receipt.hidden = false;
+  }
+  try { showReceipt(Number(localStorage.getItem(lastReceiptKey))); } catch {}
+  function showReadyStatus(message, hint, ready = false) {
     if (readyStatus.textContent !== message) readyStatus.textContent = message;
+    lookup("ready-hint").textContent = hint;
+    lookup("sender-card").dataset.state = ready ? "ready" : "waiting";
+  }
+  function receiverState(message, ready = false) {
+    receiverStatus.textContent = message;
+    lookup("receiver-card").dataset.state = ready ? "ready" : "waiting";
   }
   async function refreshReadyDevices() {
     if (document.visibilityState !== "visible" || discoveryPending) return;
@@ -594,15 +651,16 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
       const ipads = options.filter(row => row.label === "iPad");
       singleIpad = ipads.length === 1 ? ipads[0].worker_id : "";
       testIpad.hidden = !singleIpad;
-      showReadyStatus(singleIpad ? "iPad ready." : options.length ? "Choose a ready device." :
-        "Open OCP on the other device and tap Start Receiving once. Keep that page visible.");
+      if (singleIpad) showReadyStatus("iPad ready", "Run a connection test when you need one.", true);
+      else if (ipads.length > 1) showReadyStatus("More than one iPad ready", "Choose the intended device under More compute tools.", true);
+      else showReadyStatus("Waiting for your iPad", "Open OCP Receiver on the iPad and leave it on screen.");
     } catch (error) {
       singleIpad = "";
       testIpad.hidden = true;
       if (picker.options.length !== 1) picker.replaceChildren(new Option("Choose a device", ""));
-      showReadyStatus(/authorization required|401|403/i.test(error.message) ?
-        "This page isn't authorized to discover devices. Open OCP from its authorized launcher or private gateway." :
-        "Couldn't check ready devices. OCP will retry while this page is visible.");
+      if (/authorization required|401|403/i.test(error.message)) {
+        showReadyStatus("Private access required", "Open OCP Private on the Mac to authorize this page.");
+      } else showReadyStatus("Connection interrupted", "OCP is trying to reconnect.");
     } finally {
       discoveryPending = false;
     }
@@ -773,7 +831,7 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
   }
 
   async function receive(credentials) {
-    let waitingForFirstPoll = receiverOnly;
+    let waitingForFirstPoll = true;
     let connectionWasLost = false;
     while (receiver === credentials) {
       if (document.visibilityState !== "visible") {
@@ -782,8 +840,8 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
       }
       try {
         const job = await call("receive", { ...credentials, wait_seconds: waitingForFirstPoll ? 0 : 10 });
-        if (receiverOnly && receiver === credentials && (connectionWasLost || waitingForFirstPoll)) {
-          receiverStatus.textContent = "Ready for jobs from your Mac.";
+        if (receiver === credentials && (connectionWasLost || waitingForFirstPoll)) {
+          receiverState("Ready for jobs from your Mac.", true);
           connectionWasLost = false;
           waitingForFirstPoll = false;
         }
@@ -812,16 +870,15 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
             }
           }
           const completed = await call("finish", { ...delivery, ...result });
-          if (receiver === credentials) receiverStatus.textContent = completed.status === "completed"
-            ? "Completed a job on this device. Ready for another."
-            : "The last job failed. Ready for another.";
+          if (receiver === credentials) receiverState(completed.status === "completed"
+            ? "Job complete. Ready for another."
+            : "The last job failed. Ready for another.", true);
         }
       } catch (error) {
         if (receiver === credentials) {
           connectionWasLost = true;
-          receiverStatus.textContent = receiverOnly ?
-            (/authorization required|401|403/i.test(error.message) ? "Private access required. Check that Tailscale is connected." :
-              "Connection interrupted. Reconnecting…") : error.message;
+          receiverState(/authorization required|401|403/i.test(error.message) ?
+            "Private access required. Check Tailscale." : "Can’t reach your Mac. Reconnecting…");
         }
         await pause(2000);
       }
@@ -837,8 +894,30 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
     }
   }
 
+  let resumeTimer;
+  let resumeDelay = 1500;
+  let starting = false;
+  function savedReceiver() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(receiverKey));
+      return saved?.worker_id && saved?.receiver_token ? saved : null;
+    } catch { return null; }
+  }
+  function retryRemembered() {
+    clearTimeout(resumeTimer);
+    const saved = savedReceiver();
+    if (!saved || receiver || document.visibilityState !== "visible") return;
+    resumeTimer = setTimeout(() => {
+      const current = savedReceiver();
+      if (current && document.visibilityState === "visible" && !receiver) void startReceiving(current);
+    }, resumeDelay);
+  }
   async function startReceiving(saved) {
+    if (starting || receiver) return;
+    starting = true;
+    clearTimeout(resumeTimer);
     start.disabled = true;
+    if (receiverOnly) receiverState("Connecting to your Mac…");
     try {
       const device = await describeDevice();
       if (saved) {
@@ -854,26 +933,42 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
       lookup("link-box").hidden = false;
       stop.disabled = false;
       start.classList.add("receiving");
-      receiverStatus.textContent = receiverOnly ? "Connecting to your Mac…" : "Ready to receive on this device.";
+      resumeDelay = 1500;
+      receiverState("Connecting to your Mac…");
       void receive(receiver);
     } catch (error) {
-      receiverStatus.textContent = receiverOnly && /authorization required|401|403/i.test(error.message) ?
-        "Private access required. Check that Tailscale is connected." : error.message;
-      if (saved && /^Browser receiver not found|^Invalid browser receiver credentials/.test(error.message)) remember(null);
+      const invalid = /^Browser receiver not found|^Invalid browser receiver credentials/.test(error.message);
+      if (invalid) {
+        remember(null);
+        receiverState("Enable this iPad again to reconnect.");
+      } else if (saved) {
+        receiverState(/authorization required|401|403/i.test(error.message) ?
+          "Private access required. Check Tailscale." : "Can’t reach your Mac. Reconnecting…");
+        retryRemembered();
+        resumeDelay = Math.min(resumeDelay * 2, 15000);
+      } else receiverState(/authorization required|401|403/i.test(error.message) ?
+        "Private access required. Check Tailscale." : error.message);
       start.disabled = false;
+    } finally {
+      starting = false;
     }
   }
-  start.onclick = () => startReceiving(null);
+  start.onclick = () => startReceiving(savedReceiver());
+  if (receiverOnly) {
+    window.addEventListener("online", retryRemembered);
+    document.addEventListener("visibilitychange", retryRemembered);
+  }
   stop.onclick = async () => {
     const credentials = receiver;
     receiver = null;
+    clearTimeout(resumeTimer);
     start.classList.remove("receiving");
     remember(null);
     stop.disabled = true;
     lookup("link-box").hidden = true;
     try {
       await call("stop", credentials);
-      receiverStatus.textContent = receiverOnly ? "Paused. Tap Start Receiving to reconnect." : "Receiver stopped.";
+      receiverState("Paused. Enable this iPad to reconnect.");
     } catch (error) {
       receiverStatus.textContent = error.message;
     } finally {
@@ -927,6 +1022,11 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
             throw new Error("The iPad test did not return the expected receipt.");
           }
           sendStatus.textContent = quickTest ? "Verified on iPad." : "Completed on the receiving browser.";
+          if (quickTest) {
+            const now = Date.now();
+            showReceipt(now);
+            try { localStorage.setItem(lastReceiptKey, String(now)); } catch {}
+          }
           fingerprintOutput.textContent = result.fingerprint;
           copyResult.hidden = false;
           return;
@@ -987,8 +1087,8 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
     receiverStatus.textContent = "Open this page over HTTPS in a current browser to receive jobs.";
   } else {
     try {
-      const saved = JSON.parse(localStorage.getItem(receiverKey));
-      if (saved?.worker_id && saved?.receiver_token) void startReceiving(saved);
+      const saved = savedReceiver();
+      if (saved && document.visibilityState === "visible") void startReceiving(saved);
     } catch {
       // A manual opt-in remains available when storage cannot be read.
     }
