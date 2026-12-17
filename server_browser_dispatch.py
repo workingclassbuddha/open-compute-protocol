@@ -500,7 +500,7 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
 <body{{BODY_MODE}}>
 <main>
   <header class="mast"><span class="wordmark"><b aria-hidden="true">∿</b> OCP</span><small>Private workspace</small>
-    <nav class="desktop-only" aria-label="Job navigation"><a href="/app">Dashboard</a></nav>
+    <nav class="desktop-only" aria-label="Job navigation"><a href="/device/receiver">Receiver</a><a href="/app">Dashboard</a></nav>
   </header>
   <div class="intro receiver-brand"><h1>OCP Receiver</h1><p>This iPad receives work from your Mac when the app is open.</p></div>
   <div class="intro desktop-only"><h1>Mac to iPad.</h1><p>Open OCP Receiver on your iPad. Work only moves when you send it.</p></div>
@@ -579,6 +579,17 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
   const sendStatus = lookup("send-status");
   const target = lookup("target");
   const receiverOnly = document.body.classList.contains("receiver-app");
+  const query = new URLSearchParams(location.search);
+  const isIPad = /iPad/i.test(navigator.userAgent) ||
+    (/Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  const movingToReceiver = !receiverOnly && location.pathname === "/device/dispatch" &&
+    isIPad && !query.has("worker") && !query.has("send");
+  if (movingToReceiver) {
+    // The browser client has already consumed any approved operator fragment.
+    // Same-origin navigation retains the existing receiver opt-in and keeps the
+    // receiver manifest consistent for people installing from an old bookmark.
+    location.replace("/device/receiver");
+  }
   if (receiverOnly) lookup("receiver-status").textContent = "Not receiving yet.";
   const picker = lookup("ready-receivers");
   const readyStatus = lookup("ready-status");
@@ -665,7 +676,7 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
       discoveryPending = false;
     }
   }
-  if (!receiverOnly) {
+  if (!receiverOnly && !movingToReceiver) {
     void refreshReadyDevices();
     setInterval(refreshReadyDevices, 2500);
     document.addEventListener("visibilitychange", refreshReadyDevices);
@@ -1088,7 +1099,7 @@ BROWSER_DISPATCH_PAGE = """<!doctype html>
   } else {
     try {
       const saved = savedReceiver();
-      if (saved && document.visibilityState === "visible") void startReceiving(saved);
+      if (saved && !movingToReceiver && document.visibilityState === "visible") void startReceiving(saved);
     } catch {
       // A manual opt-in remains available when storage cannot be read.
     }
